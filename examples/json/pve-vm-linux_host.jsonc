@@ -1,0 +1,70 @@
+// A Linux VM on Proxmox VE, created from a cloud image, through the PVE host
+// itself (SSH + pvesh). Nothing needs to be installed on PVE.
+//
+// Put the image where PVE can import it (PVE 8.2+ `import` content type):
+//   wget -P /var/lib/vz/import https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "pve-vm",
+
+  "pve": {
+    "via": "host",
+    "connection": {
+      "type": "ssh",
+      "host": "192.168.0.5",
+      "user": "root",
+      "private_key": "~/.ssh/id_ed25519"
+    }
+    // "node" defaults to the host's own node name.
+  },
+
+  "vm": {
+    "id": 121,
+    "name": "db-01",
+    "tags": ["jade", "db"],
+
+    "source": { "type": "image", "file": "local:import/debian-13-genericcloud-amd64.qcow2" },
+
+    "cores": 2,
+    "memory": "8G",
+    "balloon": "4G",
+    "machine": "q35",
+    "bios": "ovmf",
+
+    "disks": [
+      { "storage": "local-lvm", "size": "64G", "ssd": true }
+    ],
+    "network": [
+      { "bridge": "vmbr0", "vlan": 20, "ip": "dhcp" }
+    ],
+
+    "cloud_init": {
+      "user": "admin",
+      "password": "${env:DB_ADMIN_PASSWORD}",
+      "ssh_keys": ["${file:./keys/hazel.pub}"],
+      "upgrade": true
+    },
+
+    // Cloud images log to the serial console.
+    "display": "serial0",
+    "agent": true,
+    "start_on_boot": true
+  },
+
+  // `connection` is left out: Jade uses the QEMU guest agent (debian cloud
+  // images install qemu-guest-agent on first boot when `upgrade` is on; or bake
+  // it into your template).
+
+  "os": {
+    "family": "linux",
+    "hostname": "db-01",
+    "packages": { "install": ["postgresql"] },
+    "users": {
+      "admin": { "admin": true, "sudo_nopasswd": true, "groups": ["postgres"] }
+    },
+    "services": {
+      "postgresql": { "enabled": true, "state": "running" }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "jade-core"
+description = "The Jade engine: config schema, validation, planning and provisioning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+
+[dependencies]
+base64 = "0.23.1"
+hex = "0.4.3"
+jsonschema = { version = "0.64.1", default-features = false }
+native-tls = { version = "0.2.18", features = ["vendored"] }
+regex = "1.13.2"
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_path_to_error = "0.1.20"
+sha2 = "0.11.3"
+ssh2 = { version = "0.9.7", features = ["vendored-openssl"] }
+thiserror = "2.0.21"
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls", "gzip"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,0 +1,84 @@
+{
+    "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+    "vcs": { "enabled": false },
+    "files": {
+        "includes": [
+            "packages/**",
+            "examples/**",
+            "*.json",
+            "*.jsonc",
+            "!**/node_modules",
+            "!**/dist",
+            "!packages/jade/native",
+            "!packages/jade/schema",
+            "!**/*.md",
+            // Spec examples are hand-formatted JSONC, checked by `jade validate`.
+            "!examples/json"
+        ]
+    },
+    "formatter": {
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineWidth": 120,
+        "lineEnding": "lf"
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double",
+            "jsxQuoteStyle": "double",
+            "semicolons": "always",
+            "trailingCommas": "all",
+            "arrowParentheses": "always",
+            "bracketSpacing": true
+        }
+    },
+    "json": {
+        "parser": { "allowComments": true, "allowTrailingCommas": true }
+    },
+    "assist": {
+        "actions": { "source": { "organizeImports": "on" } }
+    },
+    "linter": {
+        "enabled": true,
+        "rules": {
+            "preset": "recommended",
+            "correctness": {
+                "noUnusedVariables": "error",
+                "noUnusedImports": "error",
+                "noUnusedFunctionParameters": "error",
+                "useImportExtensions": { "level": "error", "options": { "forceJsExtensions": true } }
+            },
+            "suspicious": {
+                "noExplicitAny": "error",
+                "noEmptyBlockStatements": "error",
+                "noVar": "error",
+                "useAwait": "error"
+            },
+            "style": {
+                "noNonNullAssertion": "error",
+                "noParameterAssign": "error",
+                "noInferrableTypes": "error",
+                "noUselessElse": "error",
+                "noNamespace": "error",
+                "useConst": "error",
+                "useImportType": "error",
+                "useExportType": "error",
+                "useNodejsImportProtocol": "error",
+                "useTemplate": "error",
+                "useAsConstAssertion": "error",
+                "useDefaultParameterLast": "error",
+                "useSingleVarDeclarator": "error",
+                "useNumberNamespace": "error",
+                "useConsistentArrayType": { "level": "error", "options": { "syntax": "shorthand" } },
+                "useForOf": "error",
+                "useShorthandAssign": "error"
+            },
+            "complexity": {
+                "noUselessCatch": "error",
+                "noUselessStringConcat": "error",
+                "useOptionalChain": "error"
+            }
+        }
+    }
+}

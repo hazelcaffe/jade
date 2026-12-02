@@ -1,0 +1,81 @@
+// A generic Windows machine (Windows 10/11 or Server 2016+), configured over WinRM.
+//
+// Enable WinRM over HTTPS with Basic auth on the target first, e.g. in an
+// elevated PowerShell:
+//   $c = New-SelfSignedCertificate -DnsName $env:COMPUTERNAME -CertStoreLocation Cert:\LocalMachine\My
+//   winrm create winrm/config/Listener?Address=*+Transport=HTTPS "@{Hostname=`"$env:COMPUTERNAME`";CertificateThumbprint=`"$($c.Thumbprint)`"}"
+//   winrm set winrm/config/service/auth '@{Basic="true"}'
+//   New-NetFirewallRule -Name WinRM-HTTPS -DisplayName "WinRM over HTTPS" -Protocol TCP -LocalPort 5986 -Action Allow
+//
+// SSH works too, with OpenSSH Server: `"connection": { "type": "ssh", ... }`.
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "host",
+
+  "connection": {
+    "type": "winrm",
+    "host": "192.168.0.20",
+    "user": "Administrator",
+    "password": "${env:WIN_ADMIN_PASSWORD}",
+    // Self-signed listener certificate.
+    "verify_tls": false
+  },
+
+  "os": {
+    "family": "windows",
+    "hostname": "WIN-01",
+    "timezone": "GMT Standard Time",
+
+    // Chocolatey is the safer choice on Windows Server; WinGet on Windows 10/11.
+    "packages": {
+      "manager": "choco",
+      "install": ["git", "7zip", "powershell-core"]
+    },
+
+    // Server roles on Windows Server, optional features on client Windows.
+    "features": ["Web-Server"],
+    "capabilities": ["OpenSSH.Server~~~~0.0.1.0"],
+
+    "users": {
+      "hazel": {
+        "password": "${env:HAZEL_WIN_PASSWORD}",
+        "admin": true,
+        "full_name": "Hazel",
+        "groups": ["Remote Desktop Users"],
+        // Admin keys go to C:\ProgramData\ssh\administrators_authorized_keys.
+        "ssh_keys": ["${file:./keys/hazel.pub}"]
+      }
+    },
+
+    "files": [
+      { "path": "C:\\inetpub\\wwwroot\\index.html", "content": "<h1>Deployed by Jade</h1>\n" }
+    ],
+
+    "registry": [
+      // Show file extensions in Explorer.
+      { "key": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "HideFileExt", "value": 0 }
+    ],
+
+    "ssh_server": {
+      "port": 22,
+      "password_auth": false,
+      "default_shell": "powershell"
+    },
+
+    "rdp": { "enabled": true, "nla": true },
+
+    "services": {
+      "W3SVC": { "enabled": true, "state": "running" }
+    },
+
+    // A plain string runs in Windows PowerShell 5.1.
+    "exec": [
+      { "run": "Set-MpPreference -DisableRealtimeMonitoring $false" },
+      { "run": "echo %COMPUTERNAME% > C:\\jade-hostname.txt", "shell": "cmd", "creates": "C:\\jade-hostname.txt" }
+    ],
+
+    // Reboot at the end if the rename or a feature needs it.
+    "reboot": true
+  }
+}

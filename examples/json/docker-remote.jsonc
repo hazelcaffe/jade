@@ -1,0 +1,56 @@
+// Docker on another machine, over SSH: a Caddy reverse proxy in front of an
+// app, with a few OS tweaks applied inside the app container.
+//
+// The SSH user must be root or in the `docker` group (or set `sudo: true`).
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "docker",
+  "project": "web",
+
+  "docker": {
+    "via": "host",
+    "connection": {
+      "type": "ssh",
+      "host": "192.168.0.30",
+      "user": "hazel",
+      "private_key": "~/.ssh/id_ed25519"
+    }
+  },
+
+  "volumes": {
+    "caddy-data": {}
+  },
+
+  "services": {
+    "app": {
+      "image": "ghcr.io/traefik/whoami:v1.11",
+      "pull": "always",
+      "command": ["--port", "8080"],
+      "env": { "WHOAMI_NAME": "jade-demo" },
+      "cpus": 0.5,
+      "memory": "128M",
+      "read_only": true,
+      "cap_drop": ["ALL"]
+    },
+
+    "proxy": {
+      "image": "caddy:2-alpine",
+      "depends_on": ["app"],
+      "ports": [
+        { "container": 80 },
+        { "container": 443 },
+        { "container": 443, "protocol": "udp" }
+      ],
+      // Services on the project network reach each other by service name.
+      "command": ["caddy", "reverse-proxy", "--from", "whoami.example.com", "--to", "app:8080"],
+      "volumes": [{ "type": "volume", "source": "caddy-data", "target": "/data" }],
+      // Applied with `docker exec` as root once the container runs.
+      "os": {
+        "family": "linux",
+        "packages": { "install": ["curl"] },
+        "files": [{ "path": "/etc/motd", "content": "Managed by Jade.\n" }]
+      }
+    }
+  }
+}

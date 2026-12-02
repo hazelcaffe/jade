@@ -1,0 +1,80 @@
+// A Linux VM on Proxmox VE, cloned from a cloud-init template over the PVE API.
+//
+// Make the template once on the PVE node (Debian 13 cloud image):
+//   wget https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+//   qm create 9000 --name debian-13-template --memory 2048 --net0 virtio,bridge=vmbr0 \
+//     --scsihw virtio-scsi-single --agent enabled=1 --serial0 socket --vga serial0
+//   qm set 9000 --scsi0 local-lvm:0,import-from=$PWD/debian-13-genericcloud-amd64.qcow2
+//   qm set 9000 --ide2 local-lvm:cloudinit --boot order=scsi0
+//   qm template 9000
+//
+// Create an API token: Datacenter → Permissions → API Tokens (e.g. root@pam!jade).
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "pve-vm",
+
+  "pve": {
+    "via": "api",
+    "url": "https://192.168.0.5:8006",
+    "auth": {
+      "type": "token",
+      "id": "root@pam!jade",
+      "secret": "${env:PVE_TOKEN_SECRET}"
+    },
+    "node": "pve",
+    // PVE ships a self-signed certificate. Prefer `ca_file` with your own CA.
+    "verify_tls": false
+  },
+
+  "vm": {
+    "id": 120,
+    "name": "web-01",
+    "tags": ["jade", "web"],
+    "description": "Managed by Jade.",
+
+    "source": { "type": "clone", "template": 9000, "full": true },
+
+    "cores": 4,
+    "cpu": "host",
+    "memory": "4G",
+
+    // The first disk is the template's disk, grown to 32G. Extra disks are added.
+    "disks": [
+      { "storage": "local-lvm", "size": "32G", "ssd": true },
+      { "storage": "local-lvm", "size": "100G" }
+    ],
+
+    // IPs are applied with cloud-init (ipconfig0, ...).
+    "network": [
+      { "bridge": "vmbr0", "ip": "192.168.0.50/24", "gateway": "192.168.0.1" }
+    ],
+    "dns": { "servers": ["1.1.1.1", "9.9.9.9"], "search": "lan" },
+
+    "cloud_init": {
+      "user": "debian",
+      "ssh_keys": ["${file:./keys/hazel.pub}"]
+    },
+
+    "agent": true,
+    "start_on_boot": true
+  },
+
+  // Reach the guest over SSH at the static IP above to apply `os`.
+  // Default without this block: the QEMU guest agent.
+  "connection": {
+    "type": "ssh",
+    "user": "debian",
+    "private_key": "~/.ssh/id_ed25519"
+  },
+
+  "os": {
+    "family": "linux",
+    "timezone": "UTC",
+    "packages": { "install": ["qemu-guest-agent", "nginx"] },
+    "services": {
+      "qemu-guest-agent": { "enabled": true, "state": "running" },
+      "nginx": { "enabled": true, "state": "running" }
+    }
+  }
+}

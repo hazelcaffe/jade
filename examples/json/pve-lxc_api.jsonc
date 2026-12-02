@@ -1,0 +1,76 @@
+// An LXC container on Proxmox VE, over the PVE API.
+//
+// The API cannot run commands inside containers, so `os` is applied over SSH.
+// Jade sets root's SSH key at creation (`lxc.root.ssh_keys`), then connects
+// to the static IP below.
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "pve-lxc",
+
+  "pve": {
+    "via": "api",
+    "url": "https://192.168.0.5:8006",
+    "auth": {
+      "type": "token",
+      "id": "root@pam!jade",
+      "secret": "${env:PVE_TOKEN_SECRET}"
+    },
+    "node": "pve",
+    "verify_tls": false
+  },
+
+  "lxc": {
+    "id": 200,
+    "hostname": "ct-web",
+    "tags": ["jade"],
+    "description": "Demo Jade deployment.",
+
+    // `pveam available --section system` lists the names.
+    "template": "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst",
+    "download_template": true,
+    "unprivileged": true,
+    "features": { "nesting": true },
+
+    "cores": 2,
+    "memory": "2G",
+    "swap": "512M",
+    "rootfs": { "storage": "local-lvm", "size": "16G" },
+    "mounts": [
+      // A new volume on PVE storage.
+      { "type": "volume", "path": "/srv", "storage": "local-lvm", "size": "32G", "backup": true }
+      // Bind mounts need root@pam (not a token):
+      // { "type": "bind", "path": "/mnt/media", "source": "/tank/media", "read_only": true }
+    ],
+
+    "network": [
+      { "name": "eth0", "bridge": "vmbr0", "ip": "192.168.0.60/24", "gateway": "192.168.0.1" }
+    ],
+    "dns": { "servers": ["1.1.1.1"], "search": "lan" },
+
+    "root": {
+      "password": "${env:CT_ROOT_PASSWORD}",
+      "ssh_keys": ["${file:./keys/hazel.pub}"]
+    },
+
+    "start_on_boot": true
+  },
+
+  // `host` defaults to the static IP above.
+  "connection": { "type": "ssh", "user": "root", "private_key": "~/.ssh/id_ed25519" },
+
+  "os": {
+    "family": "linux",
+    "timezone": "UTC",
+    "packages": { "upgrade": true, "install": ["curl", "caddy"] },
+    "users": {
+      "hazel": {
+        "password_hash": "${file:./secrets/hazel.hash}",
+        "admin": true,
+        "ssh_keys": ["${file:./keys/hazel.pub}"]
+      }
+    },
+    "ssh_server": { "password_auth": false, "root_login": "prohibit-password" },
+    "services": { "caddy": { "enabled": true, "state": "running" } }
+  }
+}

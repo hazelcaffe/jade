@@ -1,0 +1,76 @@
+// A Windows Server 2025 VM on Proxmox VE, installed by Jade with no one at
+// the console.
+//
+// Upload two ISOs to `local` first (Datacenter → local → ISO Images):
+//   - the Windows installer ISO (Server 2016+ or Windows 10/11)
+//   - virtio-win.iso: https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso
+//
+// What `jade apply` does:
+//   1. creates the VM (UEFI, TPM, VirtIO disk and NIC, both ISOs attached)
+//   2. writes autounattend.xml onto a small ISO, uploads it, and attaches it
+//   3. boots the installer and waits (15-30 minutes) while Windows installs,
+//      loads the VirtIO drivers, sets the static IP below, installs the QEMU
+//      guest agent and turns on WinRM over HTTPS
+//   4. deletes the answer ISO (it holds the password) and applies `os`
+//
+// If apply stops waiting (timeout, Ctrl-C), run it again: it picks the
+// install back up. To try a different edition or setting, `jade destroy`
+// and apply again; `install` only matters when the VM is created.
+//
+// `image` is the image name inside the ISO, which is not always what Windows
+// shows: Server 2025 calls Standard with a desktop "Windows Server 2025
+// ServerStandard" and without one "...ServerStandardCore"; Windows 11 ISOs
+// call Pro "Windows 10 Pro". `wiminfo` (wimtools) or
+// `dism /Get-WimInfo /WimFile:D:\sources\install.wim` lists them.
+// With a known edition name and no `product_key`, Windows installs
+// unactivated using Microsoft's public setup key.
+//
+// To install real hardware the same way, write the files for a USB stick:
+//   jade unattend pve-vm-windows-install_api.jsonc -o usb/
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "pve-vm",
+
+  "pve": {
+    "via": "api",
+    "url": "https://192.168.0.5:8006",
+    "auth": { "type": "token", "id": "root@pam!jade", "secret": "${env:PVE_TOKEN_SECRET}" },
+    "verify_tls": false
+  },
+
+  "vm": {
+    "id": 140,
+    "name": "dc-01",
+    "tags": ["jade", "windows"],
+    "source": { "type": "iso", "file": "local:iso/Windows_Server_2025_x64.iso" },
+
+    "install": {
+      "type": "windows",
+      "image": "Windows Server 2025 ServerStandard",
+      // The built-in Administrator. Use { "user": "you", ... } for a new admin account instead.
+      "admin": { "password": "${env:WIN_ADMIN_PASSWORD}" },
+      "drivers": "local:iso/virtio-win.iso",
+      "language": "en-US",
+      "keyboard": "en-GB",
+      "timezone": "GMT Standard Time"
+    },
+
+    "cores": 4,
+    "memory": "8G",
+    "disks": [{ "storage": "local-lvm", "size": "80G", "ssd": true, "discard": true }],
+    "network": [{ "bridge": "vmbr0", "ip": "192.168.0.40/24", "gateway": "192.168.0.1" }],
+    "dns": { "servers": ["192.168.0.1"] }
+  },
+
+  // The default connection, the QEMU guest agent, works as soon as the
+  // install is done. WinRM works too:
+  // "connection": { "type": "winrm", "user": "Administrator", "password": "${env:WIN_ADMIN_PASSWORD}", "verify_tls": false },
+
+  "os": {
+    "family": "windows",
+    "hostname": "DC-01",
+    "features": ["AD-Domain-Services", "DNS"],
+    "rdp": { "enabled": true, "nla": true }
+  }
+}

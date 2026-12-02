@@ -1,0 +1,68 @@
+{
+    "name": "@jade-iac/sdk",
+    "version": "0.1.0",
+    "description": "Typed infrastructure as code for Linux, Windows, Docker and Proxmox VE, powered by the Jade Rust engine",
+    "license": "MIT",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./functional": {
+            "types": "./dist/functional.d.ts",
+            "default": "./dist/functional.js"
+        },
+        "./oop": {
+            "types": "./dist/oop.d.ts",
+            "default": "./dist/oop.js"
+        },
+        "./schema.json": "./schema/jade.schema.json"
+    },
+    "files": [
+        "dist",
+        "native",
+        "schema"
+    ],
+    "engines": {
+        "node": ">=18"
+    },
+    "scripts": {
+        "build": "npm run build:native && npm run build:ts",
+        "build:native": "node scripts/build-native.mjs",
+        "build:ts": "tsc -p tsconfig.json",
+        "gen": "cargo run -q -p jade-cli -- typescript -o src/spec.ts && cargo run -q -p jade-cli -- schema -o ../../schema/jade.schema.json",
+        "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ../../examples/tsconfig.json --noEmit",
+        "test": "npm run build:ts && node --test test/"
+    },
+    "dependencies": {
+        "koffi": "^2.9.0"
+    },
+    "devDependencies": {
+        "@types/node": "^22.0.0",
+        "typescript": "^5.6.0"
+    },
+    "keywords": [
+        "infrastructure-as-code",
+        "proxmox",
+        "pve",
+        "iac",
+        "provisioning",
+        "windows",
+        "linux",
+        "docker",
+        "unattended-install"
+    ],
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/hazelcaffe/jade",
+        "directory": "packages/jade"
+    },
+    "author": "Hazelcaffe",
+    "homepage": "https://github.com/hazelcaffe/jade/tree/main/packages/jade",
+    "bugs": {
+        "url": "https://github.com/hazelcaffe/jade/issues"
+    }
+}

@@ -1,0 +1,78 @@
+// A generic Linux machine, configured over SSH.
+//
+//   jade plan  examples/json/linux-host.jsonc
+//   jade apply examples/json/linux-host.jsonc
+//
+// Secrets: `${env:NAME}` reads an environment variable and `${file:PATH}` reads
+// a file relative to this one (one trailing newline is dropped).
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "host",
+
+  "connection": {
+    "type": "ssh",
+    "host": "192.168.0.10",
+    "user": "root",
+    // No password or private_key: Jade tries ssh-agent, then ~/.ssh/id_ed25519 etc.
+    "private_key": "~/.ssh/id_ed25519"
+  },
+
+  "os": {
+    "family": "linux",
+    "hostname": "web-01",
+    "timezone": "Europe/London",
+
+    "packages": {
+      "update": true,
+      "upgrade": true,
+      "install": ["curl", "htop", "nginx"]
+    },
+
+    "users": {
+      // Created if missing, updated if present.
+      "hazel": {
+        "password": "${env:HAZEL_PASSWORD}",
+        "admin": true,
+        "shell": "/bin/bash",
+        "ssh_keys": ["${file:./keys/hazel.pub}"]
+      },
+      "root": {
+        "ssh_keys": ["${file:./keys/hazel.pub}"]
+      }
+    },
+
+    "files": [
+      {
+        "path": "/etc/nginx/sites-available/default",
+        "content": "${file:./files/nginx-default.conf}",
+        "mode": "0644"
+      }
+    ],
+
+    // Written to /etc/ssh/sshd_config.d/00-jade.conf and checked with `sshd -t`.
+    "ssh_server": {
+      "port": 22,
+      "password_auth": false,
+      "pubkey_auth": true,
+      "root_login": "prohibit-password"
+    },
+
+    "services": {
+      "nginx": {
+        "enabled": true,
+        "state": "running",
+        "restart_on": ["/etc/nginx/sites-available/default"]
+      }
+    },
+
+    // Runs last, in order. A plain string runs as root with `sh -c`.
+    "exec": [
+      "apt-get autoremove -y",
+      {
+        "run": "curl -fsSL https://get.docker.com | sh",
+        "creates": "/usr/bin/docker"
+      }
+    ]
+  }
+}

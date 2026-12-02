@@ -1,0 +1,24 @@
+{
+    "name": "jade-workspace",
+    "private": true,
+    "type": "module",
+    "description": "npm workspace for the Jade SDK and its examples. The engine itself is the Rust workspace in crates/.",
+    "workspaces": [
+        "packages/*"
+    ],
+    "scripts": {
+        "build": "npm run build -w @jade-iac/sdk",
+        "test": "npm test -w @jade-iac/sdk",
+        "typecheck": "npm run typecheck -w @jade-iac/sdk",
+        "check": "biome check .",
+        "format": "biome check --write ."
+    },
+    "devDependencies": {
+        "@biomejs/biome": "2.6.9",
+        "@types/node": "^22.20.7",
+        "typescript": "^5.9.3"
+    },
+    "allowScripts": {
+        "koffi": true
+    }
+}

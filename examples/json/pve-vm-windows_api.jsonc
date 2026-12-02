@@ -1,0 +1,84 @@
+// A Windows 11 / Windows Server 2025 VM on Proxmox VE, over the PVE API.
+//
+// Upload both ISOs to `local` first (Datacenter → local → ISO Images):
+//   - the Windows installer ISO
+//   - virtio-win.iso: https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso
+//
+// Jade creates the VM the way Windows 11 needs it: UEFI (OVMF) with Secure
+// Boot keys, a TPM 2.0, q35, VirtIO disk + NIC with the driver ISO attached.
+// Install Windows from the console, load the VirtIO storage driver from the
+// second CD when asked, then install the guest tools (virtio-win-guest-tools.exe)
+// so the QEMU guest agent runs. After that, `jade apply` configures `os`.
+//
+// To skip the console entirely, add `vm.install` and Jade installs Windows by
+// itself: see pve-vm-windows-install_api.jsonc.
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "pve-vm",
+
+  "pve": {
+    "via": "api",
+    "url": "https://192.168.0.5:8006",
+    "auth": {
+      "type": "token",
+      "id": "root@pam!jade",
+      "secret": "${env:PVE_TOKEN_SECRET}"
+    },
+    "node": "pve",
+    "verify_tls": false
+  },
+
+  "vm": {
+    "id": 130,
+    "name": "win-01",
+    "tags": ["jade", "windows"],
+
+    "source": { "type": "iso", "file": "local:iso/Win11_24H2_English_x64.iso" },
+    "cdroms": ["local:iso/virtio-win.iso"],
+
+    // Derived from `os.family: "windows"`: os_type win11, bios ovmf, plus an
+    // EFI disk and TPM on the first disk's storage. Spelled out here for clarity.
+    "os_type": "win11",
+    "bios": "ovmf",
+    "efi_disk": { "storage": "local-lvm", "pre_enrolled_keys": true },
+    "tpm": { "storage": "local-lvm" },
+
+    "cores": 4,
+    "cpu": "host",
+    "memory": "8G",
+
+    "disks": [
+      { "storage": "local-lvm", "size": "80G", "bus": "scsi", "ssd": true, "discard": true }
+    ],
+    "network": [
+      { "bridge": "vmbr0", "model": "virtio" }
+    ],
+
+    "agent": true,
+    "start_on_boot": true
+  },
+
+  // Default: the QEMU guest agent (from virtio-win-guest-tools). Runs as SYSTEM.
+  "connection": { "type": "qemu-agent", "wait_timeout": 600 },
+
+  "os": {
+    "family": "windows",
+    "hostname": "WIN-01",
+    "timezone": "GMT Standard Time",
+    "users": {
+      "hazel": {
+        "password": "${env:HAZEL_WIN_PASSWORD}",
+        "admin": true,
+        "ssh_keys": ["${file:./keys/hazel.pub}"]
+      }
+    },
+    "packages": {
+      "manager": "winget",
+      "install": ["Git.Git", "Microsoft.PowerShell"]
+    },
+    "ssh_server": { "password_auth": false, "default_shell": "powershell" },
+    "rdp": { "enabled": true },
+    "reboot": true
+  }
+}

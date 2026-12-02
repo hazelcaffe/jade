@@ -1,0 +1,63 @@
+// A Compose-style stack on the local Docker engine: Gitea and its Postgres.
+//
+//   GITEA_DB_PASSWORD=... jade apply examples/json/docker-local.jsonc
+//
+// Jade labels everything it creates (`jade.project=git`), replaces a
+// container when its service changes, and removes containers of services
+// you delete from this file. Named volumes are never deleted.
+{
+  "$schema": "../../schema/jade.schema.json",
+  "jade": 1,
+  "kind": "docker",
+  "project": "git",
+
+  // "docker" defaults to { "via": "local" }: the docker CLI on this machine.
+
+  "networks": {
+    // Postgres is only reachable from Gitea, never from outside.
+    "db": { "internal": true }
+  },
+  "volumes": {
+    "gitea": {},
+    "postgres": {}
+  },
+
+  "services": {
+    "postgres": {
+      "image": "postgres:17-alpine",
+      "networks": ["db"],
+      "env": {
+        "POSTGRES_USER": "gitea",
+        "POSTGRES_DB": "gitea",
+        "POSTGRES_PASSWORD": "${env:GITEA_DB_PASSWORD}"
+      },
+      "volumes": [{ "type": "volume", "source": "postgres", "target": "/var/lib/postgresql/data" }],
+      "memory": "1G"
+    },
+
+    "gitea": {
+      "image": "gitea/gitea:1.24-rootless",
+      // Created and started after postgres.
+      "depends_on": ["postgres"],
+      // `default` is the project's own network (git_default); on `db`,
+      // Gitea reaches Postgres by its service name, `postgres`.
+      "networks": ["default", "db"],
+      "ports": [
+        { "container": 3000, "host": 3000 },
+        { "container": 2222, "host": 2222 }
+      ],
+      "env": {
+        "GITEA__database__DB_TYPE": "postgres",
+        "GITEA__database__HOST": "postgres:5432",
+        "GITEA__database__NAME": "gitea",
+        "GITEA__database__USER": "gitea",
+        "GITEA__database__PASSWD": "${env:GITEA_DB_PASSWORD}"
+      },
+      "volumes": [
+        { "type": "volume", "source": "gitea", "target": "/var/lib/gitea" },
+        { "type": "bind", "source": "/etc/localtime", "target": "/etc/localtime", "read_only": true }
+      ],
+      "restart": "unless-stopped"
+    }
+  }
+}

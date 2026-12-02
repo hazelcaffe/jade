@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "strict": true,
+        "exactOptionalPropertyTypes": true,
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "skipLibCheck": true,
+        "checkJs": true,
+        "paths": { "@jade-iac/sdk": ["../packages/jade/src/index.ts"] }
+    },
+    "include": ["ts", "js"]
+}

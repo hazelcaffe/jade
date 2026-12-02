@@ -1,0 +1,3616 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Jade configuration",
+  "description": "A Jade document. `kind` picks what is being deployed.",
+  "$id": "https://raw.githubusercontent.com/hazelcaffe/jade/main/schema/jade.schema.json",
+  "$defs": {
+    "HostConnection": {
+      "description": "How Jade reaches a generic host.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "ssh",
+            "winrm",
+            "local",
+            "docker"
+          ],
+          "description": "`ssh`: Connect over SSH. Works for Linux and for Windows with OpenSSH Server.\n`winrm`: Connect to Windows over WinRM (WS-Management) with Basic authentication.\n\nUse HTTPS (the default): Basic over plain HTTP sends the password in clear text,\nand Windows refuses it unless `AllowUnencrypted` is set.\n`local`: Run on the machine Jade itself runs on.\n`docker`: Run inside an existing Docker container with `docker exec` (as root).\nLinux containers only; the image needs `sh`."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ssh"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "SshConnection",
+            "required": [
+              "type",
+              "host"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ssh"
+              },
+              "host": {
+                "description": "Hostname or IP address.",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 22
+              },
+              "user": {
+                "type": "string",
+                "default": "root"
+              },
+              "password": {
+                "type": "string"
+              },
+              "private_key": {
+                "description": "Path to a private key file. `~` is expanded. With no `password` and no\n`private_key`, Jade tries the SSH agent, then `~/.ssh/id_ed25519`,\n`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`.",
+                "type": "string"
+              },
+              "passphrase": {
+                "description": "Passphrase for `private_key`.",
+                "type": "string"
+              },
+              "host_key_check": {
+                "$ref": "#/$defs/HostKeyCheck",
+                "default": "accept-new"
+              },
+              "host_key": {
+                "description": "Pin the server key by its SHA256 fingerprint, as `ssh-keygen -lf` prints it\n(`SHA256:...`). Overrides `host_key_check`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^SHA256:[A-Za-z0-9+/]{43}=?$"
+              },
+              "sudo": {
+                "description": "Linux only: run as root through `sudo` when `user` is not root.\nDefaults to true for non-root users.",
+                "type": "boolean"
+              },
+              "sudo_password": {
+                "description": "Password for `sudo`, if it asks for one. Defaults to `password`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "winrm"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "WinrmConnection",
+            "required": [
+              "type",
+              "host",
+              "user",
+              "password"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "winrm"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "description": "Defaults to 5986 (HTTPS).",
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 5986
+              },
+              "https": {
+                "type": "boolean",
+                "default": true
+              },
+              "user": {
+                "description": "A local account such as `Administrator`, or `DOMAIN\\\\user`.",
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "verify_tls": {
+                "description": "Verify the server's TLS certificate. WinRM listeners often use self-signed\ncertificates; set false for those.",
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "local"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "LocalConnection",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "local"
+              },
+              "sudo": {
+                "description": "Linux only: run through `sudo` when Jade is not running as root.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "docker"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "DockerConnection",
+            "required": [
+              "type",
+              "container"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "docker"
+              },
+              "container": {
+                "description": "Container name or ID. It must be running.",
+                "type": "string",
+                "minLength": 1
+              },
+              "docker": {
+                "description": "Where the Docker engine runs. Default `{ \"via\": \"local\" }`.",
+                "$ref": "#/$defs/DockerAccess",
+                "default": {
+                  "via": "local",
+                  "sudo": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "HostKeyCheck": {
+      "description": "How to verify the SSH server's host key.",
+      "oneOf": [
+        {
+          "description": "Trust on first use: accept and record unknown keys in `~/.ssh/known_hosts`, reject changed keys.",
+          "type": "string",
+          "const": "accept-new"
+        },
+        {
+          "description": "Only connect if the key is already in `~/.ssh/known_hosts`.",
+          "type": "string",
+          "const": "strict"
+        },
+        {
+          "description": "Do not verify host keys. Only for throwaway lab machines.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
+    "DockerAccess": {
+      "description": "Where the Docker engine runs. Jade drives the `docker` CLI there.\nDefaults to `{ \"via\": \"local\" }`.",
+      "type": "object",
+      "required": [
+        "via"
+      ],
+      "properties": {
+        "via": {
+          "enum": [
+            "local",
+            "host"
+          ],
+          "description": "`local`: The `docker` CLI on the machine Jade runs on (honours `DOCKER_HOST` and\nthe current Docker context).\n`host`: The `docker` CLI on another machine, over SSH."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "via": {
+                "const": "local"
+              }
+            },
+            "required": [
+              "via"
+            ]
+          },
+          "then": {
+            "title": "DockerLocalAccess",
+            "required": [
+              "via"
+            ],
+            "type": "object",
+            "properties": {
+              "via": {
+                "type": "string",
+                "const": "local"
+              },
+              "sudo": {
+                "description": "Run `docker` through `sudo`. Default false (be in the `docker` group, or root).",
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "via": {
+                "const": "host"
+              }
+            },
+            "required": [
+              "via"
+            ]
+          },
+          "then": {
+            "title": "DockerHostAccess",
+            "required": [
+              "via",
+              "connection"
+            ],
+            "type": "object",
+            "properties": {
+              "via": {
+                "type": "string",
+                "const": "host"
+              },
+              "connection": {
+                "description": "SSH connection to the Docker host. Its `sudo` defaults to false here:\nthe SSH user should be root or in the `docker` group.",
+                "$ref": "#/$defs/DockerHostConnection"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "DockerHostConnection": {
+      "description": "How to reach the Docker host.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "ssh"
+          ],
+          "description": "`ssh`: Connect over SSH. Works for Linux and for Windows with OpenSSH Server."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ssh"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "SshConnection",
+            "required": [
+              "type",
+              "host"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ssh"
+              },
+              "host": {
+                "description": "Hostname or IP address.",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 22
+              },
+              "user": {
+                "type": "string",
+                "default": "root"
+              },
+              "password": {
+                "type": "string"
+              },
+              "private_key": {
+                "description": "Path to a private key file. `~` is expanded. With no `password` and no\n`private_key`, Jade tries the SSH agent, then `~/.ssh/id_ed25519`,\n`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`.",
+                "type": "string"
+              },
+              "passphrase": {
+                "description": "Passphrase for `private_key`.",
+                "type": "string"
+              },
+              "host_key_check": {
+                "$ref": "#/$defs/HostKeyCheck",
+                "default": "accept-new"
+              },
+              "host_key": {
+                "description": "Pin the server key by its SHA256 fingerprint, as `ssh-keygen -lf` prints it\n(`SHA256:...`). Overrides `host_key_check`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^SHA256:[A-Za-z0-9+/]{43}=?$"
+              },
+              "sudo": {
+                "description": "Linux only: run as root through `sudo` when `user` is not root.\nDefaults to true for non-root users.",
+                "type": "boolean"
+              },
+              "sudo_password": {
+                "description": "Password for `sudo`, if it asks for one. Defaults to `password`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "Os": {
+      "description": "The operating system to configure, chosen by `family`.",
+      "type": "object",
+      "required": [
+        "family"
+      ],
+      "properties": {
+        "family": {
+          "enum": [
+            "linux",
+            "windows"
+          ],
+          "description": "`linux`: Linux configuration. Works on Debian/Ubuntu (apt), Fedora/RHEL (dnf/yum),\nAlpine (apk), Arch (pacman) and openSUSE (zypper), with systemd or OpenRC.\n`windows`: Windows configuration. Works on Windows 10/11 and Windows Server 2016+,\nthrough Windows PowerShell 5.1."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "linux"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "title": "LinuxOs",
+            "required": [
+              "family"
+            ],
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "const": "linux"
+              },
+              "hostname": {
+                "description": "Hostname (`hostnamectl set-hostname`). `/etc/hosts` is updated to match.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+              },
+              "timezone": {
+                "description": "IANA time zone, e.g. `Europe/London` or `UTC`.",
+                "type": "string"
+              },
+              "packages": {
+                "$ref": "#/$defs/LinuxPackages"
+              },
+              "groups": {
+                "description": "Groups to create, by name.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "users": {
+                "description": "Users, keyed by user name. Created if missing, updated if present.",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/LinuxUser"
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/File"
+                }
+              },
+              "ssh_server": {
+                "description": "OpenSSH server settings, written to `/etc/ssh/sshd_config.d/00-jade.conf`.",
+                "$ref": "#/$defs/LinuxSshServer"
+              },
+              "services": {
+                "description": "Services, keyed by unit/service name (systemd or OpenRC).",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/Service"
+                }
+              },
+              "exec": {
+                "description": "Commands to run, in order, after everything else. As root unless `user` is set.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LinuxExec"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "windows"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "title": "WindowsOs",
+            "required": [
+              "family"
+            ],
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "const": "windows"
+              },
+              "hostname": {
+                "description": "Computer name (max 15 characters). Renaming needs a reboot; see `reboot`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Za-z0-9-]{1,15}$"
+              },
+              "timezone": {
+                "description": "Windows time zone ID, e.g. `GMT Standard Time` (`Get-TimeZone -ListAvailable`).",
+                "type": "string"
+              },
+              "packages": {
+                "$ref": "#/$defs/WindowsPackages"
+              },
+              "features": {
+                "description": "Windows features: server roles on Windows Server (`Install-WindowsFeature`,\ne.g. `Web-Server`), optional features on client Windows\n(`Enable-WindowsOptionalFeature`, e.g. `Microsoft-Hyper-V`).",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "capabilities": {
+                "description": "Windows capabilities (`Add-WindowsCapability`), e.g. `OpenSSH.Server~~~~0.0.1.0`.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "groups": {
+                "description": "Local groups to create.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "users": {
+                "description": "Local users, keyed by user name. Created if missing, updated if present.",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/WindowsUser"
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/File"
+                }
+              },
+              "registry": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/RegistryValue"
+                }
+              },
+              "ssh_server": {
+                "description": "OpenSSH Server (installs the `OpenSSH.Server` capability).",
+                "$ref": "#/$defs/WindowsSshServer"
+              },
+              "rdp": {
+                "description": "Remote Desktop.",
+                "$ref": "#/$defs/Rdp"
+              },
+              "services": {
+                "description": "Services, keyed by service name (not display name).",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/Service"
+                }
+              },
+              "exec": {
+                "description": "Commands to run, in order, after everything else.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/WindowsExec"
+                }
+              },
+              "reboot": {
+                "description": "Reboot at the end of the run if a change needs it (rename, features). Default false:\nJade only reports that a reboot is pending.",
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "LinuxPackages": {
+      "type": "object",
+      "properties": {
+        "manager": {
+          "$ref": "#/$defs/LinuxPackageManager",
+          "default": "auto"
+        },
+        "update": {
+          "description": "Refresh package indexes before installing. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "upgrade": {
+          "description": "Upgrade all installed packages. Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "install": {
+          "description": "Packages to install.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove": {
+          "description": "Packages to remove.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LinuxPackageManager": {
+      "description": "Package manager. `auto` detects it.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "apt",
+        "dnf",
+        "yum",
+        "apk",
+        "pacman",
+        "zypper"
+      ]
+    },
+    "LinuxUser": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/Presence",
+          "default": "present"
+        },
+        "password": {
+          "description": "Plain-text password. Sent to `chpasswd` on stdin, never on a command line.",
+          "type": "string"
+        },
+        "password_hash": {
+          "description": "Pre-hashed password (`openssl passwd -6`, `mkpasswd`). Use instead of `password`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^\\$[0-9a-z]+\\$"
+        },
+        "admin": {
+          "description": "Grant sudo (adds the user to `sudo` or `wheel`, whichever exists).",
+          "type": "boolean",
+          "default": false
+        },
+        "sudo_nopasswd": {
+          "description": "With `admin`: allow sudo without a password.",
+          "type": "boolean",
+          "default": false
+        },
+        "shell": {
+          "description": "Login shell. Default `/bin/bash` if present, else `/bin/sh`.",
+          "type": "string"
+        },
+        "home": {
+          "description": "Home directory. Default `/home/NAME` (`/root` for root).",
+          "type": "string"
+        },
+        "groups": {
+          "description": "Extra groups. Groups are added, never removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ssh_keys": {
+          "description": "SSH public keys. Jade manages a marked block in `~/.ssh/authorized_keys`;\nkeys outside that block are left alone.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "system": {
+          "description": "Create as a system account (no home, low UID).",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Presence": {
+      "description": "Whether a resource should exist.",
+      "type": "string",
+      "enum": [
+        "present",
+        "absent"
+      ]
+    },
+    "File": {
+      "description": "A file or directory on the target.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Absolute path on the target.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/Presence",
+          "default": "present"
+        },
+        "type": {
+          "$ref": "#/$defs/FileType",
+          "default": "file"
+        },
+        "content": {
+          "description": "File contents. Use `${file:./local.txt}` to inline a local file.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Copy this local file (relative to the config file) byte for byte.\nUse instead of `content` for binary files.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Linux: octal mode like `\"0644\"`. Ignored on Windows.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^0?[0-7]{3,4}$"
+        },
+        "owner": {
+          "description": "Linux: owner user. Ignored on Windows.",
+          "type": "string"
+        },
+        "group": {
+          "description": "Linux: owner group. Ignored on Windows.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "FileType": {
+      "type": "string",
+      "enum": [
+        "file",
+        "directory"
+      ]
+    },
+    "LinuxSshServer": {
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "Install `openssh-server` if missing. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "listen": {
+          "description": "Addresses to listen on (`ListenAddress`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "password_auth": {
+          "type": "boolean"
+        },
+        "pubkey_auth": {
+          "type": "boolean"
+        },
+        "root_login": {
+          "$ref": "#/$defs/RootLogin"
+        },
+        "allow_users": {
+          "description": "Restrict logins to these users (`AllowUsers`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "RootLogin": {
+      "description": "`PermitRootLogin` values.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ]
+        },
+        {
+          "description": "Keys only.",
+          "type": "string",
+          "const": "prohibit-password"
+        }
+      ]
+    },
+    "Service": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Start at boot.",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/ServiceState"
+        },
+        "restart_on": {
+          "description": "Restart the service when any of these paths (from `files`) changed in this run.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServiceState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "stopped"
+      ]
+    },
+    "LinuxExec": {
+      "description": "A command. A plain string runs with `sh -c` as root.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/LinuxExecDetailed"
+        }
+      ]
+    },
+    "LinuxExecDetailed": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "description": "Shell command, run with `sh -c`.",
+          "type": "string"
+        },
+        "user": {
+          "description": "Run as this user instead of root.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory.",
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "creates": {
+          "description": "Skip if this path exists.",
+          "type": "string"
+        },
+        "unless": {
+          "description": "Skip if this command succeeds.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "run"
+      ]
+    },
+    "WindowsPackages": {
+      "type": "object",
+      "properties": {
+        "manager": {
+          "$ref": "#/$defs/WindowsPackageManager",
+          "default": "winget"
+        },
+        "install": {
+          "description": "Package IDs: WinGet IDs like `Git.Git`, or Chocolatey names like `git`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "upgrade": {
+          "description": "Upgrade all packages the manager knows about. Default false.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "WindowsPackageManager": {
+      "oneOf": [
+        {
+          "description": "WinGet. Present on Windows 10/11; Windows Server 2025 and later.",
+          "type": "string",
+          "const": "winget"
+        },
+        {
+          "description": "Chocolatey. Installed automatically if missing. Best on Windows Server.",
+          "type": "string",
+          "const": "choco"
+        }
+      ]
+    },
+    "WindowsUser": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/Presence",
+          "default": "present"
+        },
+        "password": {
+          "description": "Password. Must meet the machine's complexity policy.",
+          "type": "string"
+        },
+        "admin": {
+          "description": "Add to the local `Administrators` group.",
+          "type": "boolean",
+          "default": false
+        },
+        "full_name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "groups": {
+          "description": "Extra local groups, e.g. `Remote Desktop Users`. Groups are added, never removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "password_never_expires": {
+          "description": "Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "ssh_keys": {
+          "description": "SSH public keys. For admins these go to\n`C:\\ProgramData\\ssh\\administrators_authorized_keys` (what Windows OpenSSH reads\nfor the Administrators group), otherwise to `~\\.ssh\\authorized_keys`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "RegistryValue": {
+      "description": "A registry value. The key is created if missing.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Key path in PowerShell form, e.g. `HKLM:\\SOFTWARE\\Contoso`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^(HKLM|HKCU|HKCR|HKU|HKCC):\\\\"
+        },
+        "name": {
+          "description": "Value name. Empty string for the key's default value.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/Presence",
+          "default": "present"
+        },
+        "type": {
+          "$ref": "#/$defs/RegistryType"
+        },
+        "value": {
+          "description": "The data: a string, number, array of strings (multistring) or array of\nbytes (binary). Required unless `state` is `absent`.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name"
+      ]
+    },
+    "RegistryType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "expandstring",
+        "multistring",
+        "dword",
+        "qword",
+        "binary"
+      ]
+    },
+    "WindowsSshServer": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "password_auth": {
+          "type": "boolean"
+        },
+        "pubkey_auth": {
+          "type": "boolean"
+        },
+        "default_shell": {
+          "description": "Shell for SSH sessions. Default `cmd` (the Windows default).",
+          "$ref": "#/$defs/WindowsShell"
+        },
+        "firewall": {
+          "description": "Open the port in Windows Firewall. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "WindowsShell": {
+      "type": "string",
+      "enum": [
+        "powershell",
+        "cmd"
+      ]
+    },
+    "Rdp": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "nla": {
+          "description": "Require Network Level Authentication. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "firewall": {
+          "description": "Open RDP in Windows Firewall. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
+    },
+    "WindowsExec": {
+      "description": "A command. A plain string runs in PowerShell.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/WindowsExecDetailed"
+        }
+      ]
+    },
+    "WindowsExecDetailed": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "shell": {
+          "description": "Default `powershell`.",
+          "$ref": "#/$defs/WindowsShell"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "creates": {
+          "description": "Skip if this path exists.",
+          "type": "string"
+        },
+        "unless": {
+          "description": "Skip if this PowerShell expression is truthy / exits 0.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "run"
+      ]
+    },
+    "PveAccess": {
+      "description": "How Jade talks to Proxmox VE.",
+      "type": "object",
+      "required": [
+        "via"
+      ],
+      "properties": {
+        "via": {
+          "enum": [
+            "api",
+            "host"
+          ],
+          "description": "`api`: Use the PVE REST API (port 8006). Nothing needs to be installed on PVE.\n`host`: SSH into the PVE host and use its own tools (`pvesh`, `qm`, `pct`).\nNeeds root (or sudo) on the PVE host. Enables `pct exec` for containers."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "via": {
+                "const": "api"
+              }
+            },
+            "required": [
+              "via"
+            ]
+          },
+          "then": {
+            "title": "PveApiAccess",
+            "required": [
+              "via",
+              "url",
+              "auth"
+            ],
+            "type": "object",
+            "properties": {
+              "via": {
+                "type": "string",
+                "const": "api"
+              },
+              "url": {
+                "description": "Base URL of the PVE API, e.g. `https://192.168.0.5:8006`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^https?://"
+              },
+              "auth": {
+                "$ref": "#/$defs/PveAuth"
+              },
+              "node": {
+                "description": "Cluster node to create the guest on. Optional on a single-node install.",
+                "type": "string"
+              },
+              "verify_tls": {
+                "description": "Verify the API's TLS certificate. PVE ships a self-signed one: set false\nfor that, or point `ca_file` at your CA.",
+                "type": "boolean",
+                "default": true
+              },
+              "ca_file": {
+                "description": "PEM file with a CA certificate to trust.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "via": {
+                "const": "host"
+              }
+            },
+            "required": [
+              "via"
+            ]
+          },
+          "then": {
+            "title": "PveHostAccess",
+            "required": [
+              "via",
+              "connection"
+            ],
+            "type": "object",
+            "properties": {
+              "via": {
+                "type": "string",
+                "const": "host"
+              },
+              "connection": {
+                "description": "SSH connection to the PVE host.",
+                "$ref": "#/$defs/PveHostConnection"
+              },
+              "node": {
+                "description": "Cluster node to create the guest on. Defaults to the host's own node name.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "PveAuth": {
+      "description": "PVE API credentials.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "token",
+            "password"
+          ],
+          "description": "`token`: An API token (Datacenter → Permissions → API Tokens). Recommended.\n`password`: A user and password (ticket login). TOTP/2FA accounts are not supported."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "token"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "PveTokenAuth",
+            "required": [
+              "type",
+              "id",
+              "secret"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "token"
+              },
+              "id": {
+                "description": "Full token ID: `USER@REALM!TOKENID`, e.g. `root@pam!jade`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[^@\\s]+@[^!\\s]+![A-Za-z][A-Za-z0-9._-]*$"
+              },
+              "secret": {
+                "description": "The token secret (a UUID).",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "password"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "PvePasswordAuth",
+            "required": [
+              "type",
+              "user",
+              "password"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "password"
+              },
+              "user": {
+                "description": "`USER@REALM`, e.g. `root@pam`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[^@\\s]+@[^@\\s]+$"
+              },
+              "password": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "PveHostConnection": {
+      "description": "How to reach the PVE host.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "ssh"
+          ],
+          "description": "`ssh`: Connect over SSH. Works for Linux and for Windows with OpenSSH Server."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ssh"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "SshConnection",
+            "required": [
+              "type",
+              "host"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ssh"
+              },
+              "host": {
+                "description": "Hostname or IP address.",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 22
+              },
+              "user": {
+                "type": "string",
+                "default": "root"
+              },
+              "password": {
+                "type": "string"
+              },
+              "private_key": {
+                "description": "Path to a private key file. `~` is expanded. With no `password` and no\n`private_key`, Jade tries the SSH agent, then `~/.ssh/id_ed25519`,\n`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`.",
+                "type": "string"
+              },
+              "passphrase": {
+                "description": "Passphrase for `private_key`.",
+                "type": "string"
+              },
+              "host_key_check": {
+                "$ref": "#/$defs/HostKeyCheck",
+                "default": "accept-new"
+              },
+              "host_key": {
+                "description": "Pin the server key by its SHA256 fingerprint, as `ssh-keygen -lf` prints it\n(`SHA256:...`). Overrides `host_key_check`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^SHA256:[A-Za-z0-9+/]{43}=?$"
+              },
+              "sudo": {
+                "description": "Linux only: run as root through `sudo` when `user` is not root.\nDefaults to true for non-root users.",
+                "type": "boolean"
+              },
+              "sudo_password": {
+                "description": "Password for `sudo`, if it asks for one. Defaults to `password`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "Vm": {
+      "description": "A QEMU/KVM virtual machine. Maps onto `qm create` / the\n`/nodes/{node}/qemu` API. Changes to an existing VM are applied in place where\nPVE allows it; some only take effect after a reboot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "VM ID (`vmid`), unique across the cluster.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 100,
+          "maximum": 999999999
+        },
+        "name": {
+          "description": "VM name. Must be a valid DNS name.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$"
+        },
+        "pool": {
+          "description": "Resource pool to add the VM to.",
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "description": "Notes shown in the PVE UI (`description`). Markdown.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the VM comes from. Only used when the VM is created.",
+          "$ref": "#/$defs/VmSource"
+        },
+        "install": {
+          "description": "Install the OS from the `source` ISO by itself, with no one at the\nconsole. Only used when the VM is created.",
+          "$ref": "#/$defs/VmInstall"
+        },
+        "os_type": {
+          "description": "Guest OS type (`ostype`). Defaults from `os.family`: `l26` for Linux,\n`win11` for Windows.",
+          "$ref": "#/$defs/VmOsType"
+        },
+        "bios": {
+          "description": "Firmware. Defaults to `ovmf` (UEFI) for Windows and `seabios` otherwise.",
+          "$ref": "#/$defs/Bios"
+        },
+        "machine": {
+          "description": "Machine type: `q35` (default) or `i440fx`, optionally versioned (`pc-q35-9.0`).",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^(q35|i440fx|pc|pc-q35-[0-9.]+|pc-i440fx-[0-9.]+)(\\+pve[0-9]+)?$"
+        },
+        "efi_disk": {
+          "description": "EFI vars disk, used with `bios: \"ovmf\"`. Created on the first disk's storage if omitted.",
+          "$ref": "#/$defs/EfiDisk"
+        },
+        "tpm": {
+          "description": "Virtual TPM 2.0. Defaults on for Windows 11 / Server 2022+ (`os_type` `win11`).",
+          "$ref": "#/$defs/Tpm"
+        },
+        "cores": {
+          "description": "CPU cores per socket.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 1
+        },
+        "sockets": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1
+        },
+        "cpu": {
+          "description": "CPU model. Default `x86-64-v2-AES`; `host` passes the host CPU through\n(fastest, but blocks live migration between different CPUs).",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Memory.",
+          "$ref": "#/$defs/Size"
+        },
+        "balloon": {
+          "description": "Minimum memory for ballooning. `\"0\"` disables the balloon device.\nDefaults to `memory` (balloon device on, no ballooning).",
+          "$ref": "#/$defs/Size"
+        },
+        "disks": {
+          "description": "Disks, in order. The first is the boot disk. With `source.type: \"clone\"`,\nthe first disk is the template's disk, grown to `size` if larger.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VmDisk"
+          },
+          "minItems": 1
+        },
+        "scsi_controller": {
+          "description": "SCSI controller. Default `virtio-scsi-single`.",
+          "$ref": "#/$defs/ScsiController"
+        },
+        "cdroms": {
+          "description": "Extra ISO images to attach as CD-ROMs, e.g. `local:iso/virtio-win.iso`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "network": {
+          "description": "Network interfaces (`net0`, `net1`, ...). IP settings are applied through cloud-init.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VmNic"
+          }
+        },
+        "dns": {
+          "$ref": "#/$defs/Dns"
+        },
+        "cloud_init": {
+          "description": "Cloud-init settings. A cloud-init drive is added when this is set, or when\nany `network` entry sets an IP.",
+          "$ref": "#/$defs/CloudInit"
+        },
+        "agent": {
+          "description": "Enable the QEMU guest agent device. Default true. Needed for\n`connection.type: \"qemu-agent\"`.",
+          "type": "boolean",
+          "default": true
+        },
+        "display": {
+          "description": "Display. Default `std`; `serial0` gives a serial console (handy for cloud images).",
+          "$ref": "#/$defs/Display"
+        },
+        "start_on_boot": {
+          "description": "Start the VM when the PVE node boots (`onboot`).",
+          "type": "boolean",
+          "default": false
+        },
+        "start": {
+          "description": "Ensure the VM is running after apply. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "source",
+        "memory",
+        "disks"
+      ]
+    },
+    "VmSource": {
+      "description": "Where a new VM comes from.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "clone",
+            "image",
+            "iso",
+            "empty"
+          ],
+          "description": "`clone`: Clone a VM template (`qm clone`). The usual way to deploy cloud-init images.\n`image`: Import a disk image (qcow2/raw/vmdk) as the first disk, e.g. a cloud image\ndownloaded to `local:import/`.\n`iso`: Boot an installer ISO, with blank disks.\n`empty`: Blank disks, nothing to boot. Install later, or by PXE."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "clone"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "CloneSource",
+            "required": [
+              "type",
+              "template"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "clone"
+              },
+              "template": {
+                "description": "VM ID of the template to clone.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 100,
+                "maximum": 999999999
+              },
+              "full": {
+                "description": "Full clone (independent copy). `false` makes a linked clone, which needs\nstorage that supports it. Default true.",
+                "type": "boolean",
+                "default": true
+              },
+              "storage": {
+                "description": "Storage for the cloned disks. Defaults to the template's storage.",
+                "type": "string"
+              },
+              "node": {
+                "description": "Node the template lives on, when it differs from the target node.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "image"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "ImageSource",
+            "required": [
+              "type",
+              "file"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "image"
+              },
+              "file": {
+                "description": "Volume ID (`local:import/debian-13-genericcloud-amd64.qcow2`) or an absolute\npath on the PVE node. Needs PVE 8.2+ for `import` volumes.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "iso"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "IsoSource",
+            "required": [
+              "type",
+              "file"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "iso"
+              },
+              "file": {
+                "description": "Installer ISO volume, e.g. `local:iso/Win11_24H2_English_x64.iso`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "empty"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "EmptySource",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "empty"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "VmInstall": {
+      "description": "An unattended OS install from the VM's ISO.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "windows"
+          ],
+          "description": "`windows`: Windows 10/11 or Windows Server 2016 and later, from Microsoft's ISO."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "windows"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "WindowsInstall",
+            "required": [
+              "type",
+              "image",
+              "admin",
+              "drivers"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "windows"
+              },
+              "image": {
+                "description": "The edition to install: its index in the ISO (`1`, `2`, ...) or its\nimage name. Image names are not the names Windows shows: Windows 11\nISOs still call their editions `\"Windows 10 Pro\"`, and Server's are\nlike `\"Windows Server 2025 ServerStandard\"` (Desktop Experience) or\n`\"Windows Server 2025 ServerStandardCore\"`. List them with\n`dism /Get-WimInfo /WimFile:D:\\sources\\install.wim` or `wiminfo`.",
+                "$ref": "#/$defs/WindowsImage",
+                "examples": [
+                  6,
+                  "Windows 10 Pro",
+                  "Windows Server 2025 ServerStandard"
+                ]
+              },
+              "admin": {
+                "description": "The administrator account Setup creates.",
+                "$ref": "#/$defs/WindowsAdmin"
+              },
+              "drivers": {
+                "description": "The VirtIO driver ISO (`virtio-win.iso`, from the Fedora virtio-win\nproject). Setup loads the disk and network drivers from it, and the\nfirst logon installs the QEMU guest agent from it, which is how Jade\nknows the install has finished.",
+                "type": "string",
+                "examples": [
+                  "local:iso/virtio-win.iso"
+                ]
+              },
+              "product_key": {
+                "description": "Product key. Without one, Jade uses Microsoft's public setup key for the\nedition named by `image` (Windows installs, unactivated). With `image` as\nan index, set a key, or Windows waits at a product key screen.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$"
+              },
+              "language": {
+                "description": "Display language, which must be in the ISO, e.g. `en-US`, `de-DE`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-z]{2,3}-[A-Za-z]{2,4}(-[A-Za-z]+)?$",
+                "default": "en-US"
+              },
+              "keyboard": {
+                "description": "Keyboard layout (input locale), e.g. `en-US` or `0409:00000409`.\nDefaults to `language`.",
+                "type": "string"
+              },
+              "timezone": {
+                "description": "Windows time zone ID, e.g. `UTC`, `W. Europe Standard Time`. Default `UTC`.",
+                "type": "string",
+                "default": "UTC"
+              },
+              "winrm": {
+                "description": "Turn on WinRM over HTTPS (port 5986, self-signed certificate, Basic\nauth) so a `winrm` connection works. Default true.",
+                "type": "boolean",
+                "default": true
+              },
+              "storage": {
+                "description": "Storage for the answer ISO. It needs the `iso` content type. Defaults\nto the storage of `source.file`. Jade deletes the ISO after the install.",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Minutes to wait for the install to finish. Default 60.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 5,
+                "maximum": 1440,
+                "default": 60
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "WindowsImage": {
+      "description": "An edition: index (from 1) or image name.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "WindowsAdmin": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "description": "Account name. `Administrator` (the default) enables the built-in\naccount; any other name creates a new member of Administrators.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "default": "Administrator"
+        },
+        "password": {
+          "description": "Its password. Use `${env:...}` or `${file:...}`.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "password"
+      ]
+    },
+    "VmOsType": {
+      "description": "PVE `ostype` values.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "other"
+          ]
+        },
+        {
+          "description": "Linux 2.6+ kernel.",
+          "type": "string",
+          "const": "l26"
+        },
+        {
+          "description": "Linux 2.4 kernel.",
+          "type": "string",
+          "const": "l24"
+        },
+        {
+          "description": "Windows 11 / Server 2022 / Server 2025.",
+          "type": "string",
+          "const": "win11"
+        },
+        {
+          "description": "Windows 10 / Server 2016 / Server 2019.",
+          "type": "string",
+          "const": "win10"
+        },
+        {
+          "description": "Windows 8 / Server 2012.",
+          "type": "string",
+          "const": "win8"
+        },
+        {
+          "description": "Windows 7 / Server 2008 R2.",
+          "type": "string",
+          "const": "win7"
+        },
+        {
+          "description": "Solaris / illumos.",
+          "type": "string",
+          "const": "solaris"
+        }
+      ]
+    },
+    "Bios": {
+      "type": "string",
+      "enum": [
+        "seabios",
+        "ovmf"
+      ]
+    },
+    "EfiDisk": {
+      "type": "object",
+      "properties": {
+        "storage": {
+          "type": "string"
+        },
+        "pre_enrolled_keys": {
+          "description": "Enroll Microsoft Secure Boot keys. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "storage"
+      ]
+    },
+    "Tpm": {
+      "type": "object",
+      "properties": {
+        "storage": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "storage"
+      ]
+    },
+    "Size": {
+      "description": "A size such as \"512M\", \"4G\" or \"1.5T\". Units are binary (1G = 1024M).",
+      "type": "string",
+      "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[0-9]+(\\.[0-9]+)?\\s*([KkMmGgTt](i?[Bb])?|[Bb])?$",
+      "examples": [
+        "512M",
+        "4G",
+        "32G"
+      ]
+    },
+    "VmDisk": {
+      "type": "object",
+      "properties": {
+        "storage": {
+          "description": "Storage ID, e.g. `local-lvm`.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Disk size. Disks are grown to this size but never shrunk.",
+          "$ref": "#/$defs/Size"
+        },
+        "bus": {
+          "$ref": "#/$defs/DiskBus",
+          "default": "scsi"
+        },
+        "format": {
+          "description": "Image format, on file-based storage only.",
+          "$ref": "#/$defs/DiskFormat"
+        },
+        "discard": {
+          "description": "Pass TRIM/UNMAP to the storage. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "ssd": {
+          "description": "Present the disk as an SSD to the guest.",
+          "type": "boolean",
+          "default": false
+        },
+        "iothread": {
+          "description": "Use a dedicated IO thread (scsi with `virtio-scsi-single`, and virtio). Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "cache": {
+          "$ref": "#/$defs/DiskCache"
+        },
+        "backup": {
+          "description": "Include in backups. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "storage",
+        "size"
+      ]
+    },
+    "DiskBus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ide"
+          ]
+        },
+        {
+          "description": "VirtIO SCSI. Default. Windows needs the VirtIO drivers to install onto it.",
+          "type": "string",
+          "const": "scsi"
+        },
+        {
+          "description": "VirtIO block.",
+          "type": "string",
+          "const": "virtio"
+        },
+        {
+          "description": "SATA. Works with every OS installer without extra drivers.",
+          "type": "string",
+          "const": "sata"
+        }
+      ]
+    },
+    "DiskFormat": {
+      "type": "string",
+      "enum": [
+        "raw",
+        "qcow2",
+        "vmdk"
+      ]
+    },
+    "DiskCache": {
+      "type": "string",
+      "enum": [
+        "none",
+        "writethrough",
+        "writeback",
+        "unsafe",
+        "directsync"
+      ]
+    },
+    "ScsiController": {
+      "type": "string",
+      "enum": [
+        "virtio-scsi-single",
+        "virtio-scsi-pci",
+        "lsi",
+        "megasas",
+        "pvscsi"
+      ]
+    },
+    "VmNic": {
+      "type": "object",
+      "properties": {
+        "bridge": {
+          "description": "Bridge to attach to. Default `vmbr0`.",
+          "type": "string",
+          "default": "vmbr0"
+        },
+        "model": {
+          "$ref": "#/$defs/NicModel",
+          "default": "virtio"
+        },
+        "vlan": {
+          "description": "VLAN tag.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 4094
+        },
+        "firewall": {
+          "description": "Enable the PVE firewall on this interface. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "mac": {
+          "description": "Fixed MAC address. PVE generates one if omitted.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"
+        },
+        "mtu": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 576,
+          "maximum": 65520
+        },
+        "ip": {
+          "description": "IPv4, applied with cloud-init: `\"dhcp\"` or `\"192.168.0.50/24\"`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^(dhcp|[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2})$"
+        },
+        "gateway": {
+          "description": "IPv4 gateway, with a static `ip`.",
+          "type": "string"
+        },
+        "ip6": {
+          "description": "IPv6, applied with cloud-init: `\"auto\"`, `\"dhcp\"` or a CIDR address.",
+          "type": "string"
+        },
+        "gateway6": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NicModel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "e1000e",
+            "rtl8139",
+            "vmxnet3"
+          ]
+        },
+        {
+          "description": "Paravirtualized. Default. Windows needs the VirtIO drivers.",
+          "type": "string",
+          "const": "virtio"
+        },
+        {
+          "description": "Intel E1000. Works out of the box on every OS.",
+          "type": "string",
+          "const": "e1000"
+        }
+      ]
+    },
+    "Dns": {
+      "description": "DNS settings handed to the guest (`nameserver` / `searchdomain`).",
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "search": {
+          "description": "Search domain, e.g. `lan`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CloudInit": {
+      "description": "Cloud-init settings (PVE's built-in NoCloud drive). Linux images need\ncloud-init; Windows images need cloudbase-init.",
+      "type": "object",
+      "properties": {
+        "user": {
+          "description": "Default user to create (`ciuser`). The image's default user if omitted.",
+          "type": "string"
+        },
+        "password": {
+          "description": "Password for that user (`cipassword`).",
+          "type": "string"
+        },
+        "ssh_keys": {
+          "description": "SSH public keys for that user.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "upgrade": {
+          "description": "Upgrade packages on first boot (`ciupgrade`). Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "storage": {
+          "description": "Storage for the cloud-init drive. Defaults to the first disk's storage.",
+          "type": "string"
+        },
+        "custom": {
+          "description": "Custom cloud-init files (`cicustom`), as snippet volumes.",
+          "$ref": "#/$defs/CloudInitCustom"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CloudInitCustom": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "description": "e.g. `local:snippets/user-data.yaml`",
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "meta": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Display": {
+      "type": "string",
+      "enum": [
+        "std",
+        "virtio",
+        "qxl",
+        "serial0",
+        "none"
+      ]
+    },
+    "VmGuestConnection": {
+      "description": "How Jade reaches the OS inside a PVE VM, to apply `os`.\nDefaults to `{ \"type\": \"qemu-agent\" }`.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "qemu-agent",
+            "ssh",
+            "winrm"
+          ],
+          "description": "`qemu-agent`: Run commands through the QEMU guest agent, via PVE. The guest needs\n`qemu-guest-agent` (Linux) or the VirtIO guest tools (Windows) installed, and\nthe VM needs `agent: true`.\n`ssh`: SSH to a guest. `host` may be omitted: Jade then uses the first static IP\nin the guest's `network`, or asks PVE for the guest's address.\n`winrm`: WinRM to a Windows guest. `host` may be omitted, as for guest SSH."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "qemu-agent"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "QemuAgentConnection",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "qemu-agent"
+              },
+              "wait_timeout": {
+                "description": "Seconds to wait for the agent to answer after the VM starts. Default 300.",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ssh"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "GuestSshConnection",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ssh"
+              },
+              "host": {
+                "description": "Hostname or IP address. Optional: see above.",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 22
+              },
+              "user": {
+                "type": "string",
+                "default": "root"
+              },
+              "password": {
+                "type": "string"
+              },
+              "private_key": {
+                "description": "Path to a private key file. `~` is expanded. With no `password` and no\n`private_key`, Jade tries the SSH agent, then `~/.ssh/id_ed25519`,\n`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`.",
+                "type": "string"
+              },
+              "passphrase": {
+                "description": "Passphrase for `private_key`.",
+                "type": "string"
+              },
+              "host_key_check": {
+                "$ref": "#/$defs/HostKeyCheck",
+                "default": "accept-new"
+              },
+              "host_key": {
+                "description": "Pin the server key by its SHA256 fingerprint, as `ssh-keygen -lf` prints it\n(`SHA256:...`). Overrides `host_key_check`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^SHA256:[A-Za-z0-9+/]{43}=?$"
+              },
+              "sudo": {
+                "description": "Linux only: run as root through `sudo` when `user` is not root.\nDefaults to true for non-root users.",
+                "type": "boolean"
+              },
+              "sudo_password": {
+                "description": "Password for `sudo`, if it asks for one. Defaults to `password`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "winrm"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "GuestWinrmConnection",
+            "required": [
+              "type",
+              "user",
+              "password"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "winrm"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 5986
+              },
+              "https": {
+                "type": "boolean",
+                "default": true
+              },
+              "user": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "verify_tls": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "Lxc": {
+      "description": "An LXC container. Maps onto `pct create` / the `/nodes/{node}/lxc` API.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Container ID (`vmid`), unique across the cluster.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 100,
+          "maximum": 999999999
+        },
+        "hostname": {
+          "description": "Container hostname.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$"
+        },
+        "pool": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "description": "Notes shown in the PVE UI (`description`). Markdown.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Template to create from, e.g.\n`local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst`. Only used at creation.",
+          "type": "string"
+        },
+        "download_template": {
+          "description": "Download `template` from the Proxmox appliance index if the storage does\nnot have it yet (`pveam download`). Default false.",
+          "type": "boolean",
+          "default": false
+        },
+        "unprivileged": {
+          "description": "Unprivileged container (root inside is not root on the host). Default true.\nCannot be changed after creation.",
+          "type": "boolean",
+          "default": true
+        },
+        "features": {
+          "$ref": "#/$defs/LxcFeatures"
+        },
+        "cores": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 1
+        },
+        "memory": {
+          "description": "Memory.",
+          "$ref": "#/$defs/Size"
+        },
+        "swap": {
+          "description": "Swap. Default `\"512M\"`.",
+          "$ref": "#/$defs/Size"
+        },
+        "rootfs": {
+          "description": "Root filesystem.",
+          "$ref": "#/$defs/LxcRootfs"
+        },
+        "mounts": {
+          "description": "Extra mount points (`mp0`, `mp1`, ...).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LxcMount"
+          }
+        },
+        "network": {
+          "description": "Network interfaces (`net0`, `net1`, ...).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LxcNic"
+          }
+        },
+        "dns": {
+          "$ref": "#/$defs/Dns"
+        },
+        "root": {
+          "description": "Root account settings, set when the container is created.",
+          "$ref": "#/$defs/LxcRoot"
+        },
+        "start_on_boot": {
+          "description": "Start the container when the PVE node boots (`onboot`).",
+          "type": "boolean",
+          "default": false
+        },
+        "start": {
+          "description": "Ensure the container is running after apply. Default true.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "hostname",
+        "template",
+        "memory",
+        "rootfs"
+      ]
+    },
+    "LxcFeatures": {
+      "description": "Container features. `keyctl` and `fuse` changes need root@pam on API access.",
+      "type": "object",
+      "properties": {
+        "nesting": {
+          "description": "Allow nested containers (Docker, Podman, systemd features). Default true\nfor unprivileged containers in recent PVE.",
+          "type": "boolean"
+        },
+        "keyctl": {
+          "description": "Allow the `keyctl()` syscall (Docker in unprivileged containers).",
+          "type": "boolean"
+        },
+        "fuse": {
+          "description": "Allow FUSE mounts.",
+          "type": "boolean"
+        },
+        "mount": {
+          "description": "Filesystem types the container may mount, e.g. `[\"nfs\", \"cifs\"]`. Privileged only.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LxcRootfs": {
+      "type": "object",
+      "properties": {
+        "storage": {
+          "type": "string"
+        },
+        "size": {
+          "description": "Grown to this size but never shrunk.",
+          "$ref": "#/$defs/Size"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "storage",
+        "size"
+      ]
+    },
+    "LxcMount": {
+      "description": "A container mount point.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "volume",
+            "bind"
+          ],
+          "description": "`volume`: A new volume allocated on PVE storage.\n`bind`: Bind-mount a directory from the PVE host. Unprivileged containers see\nfiles owned by shifted UIDs (100000+)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "volume"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "LxcVolumeMount",
+            "required": [
+              "type",
+              "path",
+              "storage",
+              "size"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "volume"
+              },
+              "path": {
+                "description": "Mount path inside the container.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "storage": {
+                "type": "string"
+              },
+              "size": {
+                "$ref": "#/$defs/Size"
+              },
+              "backup": {
+                "description": "Include in backups. Default false (PVE's default for mount points).",
+                "type": "boolean",
+                "default": false
+              },
+              "read_only": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bind"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "LxcBindMount",
+            "required": [
+              "type",
+              "path",
+              "source"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "bind"
+              },
+              "path": {
+                "description": "Mount path inside the container.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "source": {
+                "description": "Directory on the PVE host.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "read_only": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "LxcNic": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Interface name inside the container. Defaults to `eth0`, `eth1`, ...",
+          "type": "string"
+        },
+        "bridge": {
+          "type": "string",
+          "default": "vmbr0"
+        },
+        "vlan": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 4094
+        },
+        "firewall": {
+          "description": "Enable the PVE firewall on this interface. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "mac": {
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$"
+        },
+        "mtu": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 576,
+          "maximum": 65520
+        },
+        "ip": {
+          "description": "`\"dhcp\"`, `\"manual\"` or a CIDR address like `\"192.168.0.60/24\"`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^(dhcp|manual|[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2})$"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "ip6": {
+          "description": "`\"auto\"`, `\"dhcp\"`, `\"manual\"` or a CIDR address.",
+          "type": "string"
+        },
+        "gateway6": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LxcRoot": {
+      "type": "object",
+      "properties": {
+        "password": {
+          "description": "Root password.",
+          "type": "string"
+        },
+        "ssh_keys": {
+          "description": "SSH public keys for root.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LxcGuestConnection": {
+      "description": "How Jade reaches the OS inside a PVE container, to apply `os`.\nDefaults to `{ \"type\": \"pct\" }` with `pve.via: \"host\"`; required with `pve.via: \"api\"`.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "pct",
+            "ssh"
+          ],
+          "description": "`pct`: Run commands with `pct exec` on the PVE host. Only with `pve.via: \"host\"`.\n`ssh`: SSH to a guest. `host` may be omitted: Jade then uses the first static IP\nin the guest's `network`, or asks PVE for the guest's address."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pct"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "PctConnection",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "pct"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ssh"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "GuestSshConnection",
+            "required": [
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ssh"
+              },
+              "host": {
+                "description": "Hostname or IP address. Optional: see above.",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "default": 22
+              },
+              "user": {
+                "type": "string",
+                "default": "root"
+              },
+              "password": {
+                "type": "string"
+              },
+              "private_key": {
+                "description": "Path to a private key file. `~` is expanded. With no `password` and no\n`private_key`, Jade tries the SSH agent, then `~/.ssh/id_ed25519`,\n`~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`.",
+                "type": "string"
+              },
+              "passphrase": {
+                "description": "Passphrase for `private_key`.",
+                "type": "string"
+              },
+              "host_key_check": {
+                "$ref": "#/$defs/HostKeyCheck",
+                "default": "accept-new"
+              },
+              "host_key": {
+                "description": "Pin the server key by its SHA256 fingerprint, as `ssh-keygen -lf` prints it\n(`SHA256:...`). Overrides `host_key_check`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^SHA256:[A-Za-z0-9+/]{43}=?$"
+              },
+              "sudo": {
+                "description": "Linux only: run as root through `sudo` when `user` is not root.\nDefaults to true for non-root users.",
+                "type": "boolean"
+              },
+              "sudo_password": {
+                "description": "Password for `sudo`, if it asks for one. Defaults to `password`.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "LinuxOnlyOs": {
+      "description": "`os` for containers: always Linux.",
+      "type": "object",
+      "required": [
+        "family"
+      ],
+      "properties": {
+        "family": {
+          "enum": [
+            "linux"
+          ],
+          "description": "`linux`: Linux configuration. Works on Debian/Ubuntu (apt), Fedora/RHEL (dnf/yum),\nAlpine (apk), Arch (pacman) and openSUSE (zypper), with systemd or OpenRC."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "family": {
+                "const": "linux"
+              }
+            },
+            "required": [
+              "family"
+            ]
+          },
+          "then": {
+            "title": "LinuxOs",
+            "required": [
+              "family"
+            ],
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "const": "linux"
+              },
+              "hostname": {
+                "description": "Hostname (`hostnamectl set-hostname`). `/etc/hosts` is updated to match.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+              },
+              "timezone": {
+                "description": "IANA time zone, e.g. `Europe/London` or `UTC`.",
+                "type": "string"
+              },
+              "packages": {
+                "$ref": "#/$defs/LinuxPackages"
+              },
+              "groups": {
+                "description": "Groups to create, by name.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "users": {
+                "description": "Users, keyed by user name. Created if missing, updated if present.",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/LinuxUser"
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/File"
+                }
+              },
+              "ssh_server": {
+                "description": "OpenSSH server settings, written to `/etc/ssh/sshd_config.d/00-jade.conf`.",
+                "$ref": "#/$defs/LinuxSshServer"
+              },
+              "services": {
+                "description": "Services, keyed by unit/service name (systemd or OpenRC).",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/Service"
+                }
+              },
+              "exec": {
+                "description": "Commands to run, in order, after everything else. As root unless `user` is set.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LinuxExec"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "DockerService": {
+      "description": "One service: a container. Containers are immutable: when the service (or\nits image) changes, Jade replaces the container. Keep data in volumes.",
+      "type": "object",
+      "properties": {
+        "image": {
+          "description": "Image reference, e.g. `nginx:1.27` or `ghcr.io/org/app@sha256:...`.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "nginx:1.27-alpine",
+            "postgres:17"
+          ]
+        },
+        "pull": {
+          "description": "When to pull the image. Default `missing`.",
+          "$ref": "#/$defs/PullPolicy",
+          "default": "missing"
+        },
+        "entrypoint": {
+          "description": "Override the image's `ENTRYPOINT`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "description": "Override the image's `CMD`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "user": {
+          "description": "User to run as (`name`, `uid` or `uid:gid`). Default: the image's `USER`.",
+          "type": "string"
+        },
+        "workdir": {
+          "description": "Working directory. Default: the image's `WORKDIR`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+        },
+        "hostname": {
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+        },
+        "env": {
+          "description": "Environment variables. Values are passed on stdin, not the command line.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "labels": {
+          "description": "Extra labels. Labels starting with `jade.` are reserved.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "description": "Published ports.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DockerPort"
+          }
+        },
+        "volumes": {
+          "description": "Named volumes (declared in the project's `volumes`), bind mounts and tmpfs mounts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DockerMount"
+          }
+        },
+        "networks": {
+          "description": "Project networks (keys of the project's `networks`) to join. On each,\nother services reach this one by its service name. Default: the\nproject's `default` network.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "network_mode": {
+          "description": "Use the host's network stack, or none, instead of project networks.",
+          "$ref": "#/$defs/NetworkMode"
+        },
+        "depends_on": {
+          "description": "Services to create and start before this one.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dns": {
+          "description": "DNS servers.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "extra_hosts": {
+          "description": "Extra `/etc/hosts` entries: hostname → IP (`host-gateway` for the Docker host).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "restart": {
+          "description": "Restart policy. Default `unless-stopped`.",
+          "$ref": "#/$defs/RestartPolicy",
+          "default": "unless-stopped"
+        },
+        "memory": {
+          "description": "Memory limit.",
+          "$ref": "#/$defs/Size"
+        },
+        "cpus": {
+          "description": "CPU limit, in CPUs (`1.5` = one and a half cores).",
+          "type": "number",
+          "format": "double",
+          "minimum": 0.01
+        },
+        "privileged": {
+          "description": "Give the container full access to the host. Avoid unless needed.",
+          "type": "boolean",
+          "default": false
+        },
+        "cap_add": {
+          "description": "Linux capabilities to add, e.g. `NET_ADMIN`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cap_drop": {
+          "description": "Linux capabilities to drop, e.g. `ALL`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "devices": {
+          "description": "Host devices, e.g. `/dev/dri:/dev/dri`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "init": {
+          "description": "Run an init process (`tini`) as PID 1, which reaps zombies and forwards signals.",
+          "type": "boolean",
+          "default": false
+        },
+        "read_only": {
+          "description": "Mount the root filesystem read-only.",
+          "type": "boolean",
+          "default": false
+        },
+        "start": {
+          "description": "Start the container. Default true.",
+          "type": "boolean",
+          "default": true
+        },
+        "container_name": {
+          "description": "Container name. Default `<project>-<service>`.",
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+        },
+        "os": {
+          "description": "The OS inside the container, applied with `docker exec` as root after\nit starts. The image needs `sh`. Prefer baking changes into the image;\nthis is for a user, file or package on top of a stock one.",
+          "$ref": "#/$defs/LinuxOnlyOs"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ]
+    },
+    "PullPolicy": {
+      "oneOf": [
+        {
+          "description": "Pull only if the image is not on the host.",
+          "type": "string",
+          "const": "missing"
+        },
+        {
+          "description": "Pull on every apply; the container is replaced if the image changed.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "Never pull; the image must already be on the host.",
+          "type": "string",
+          "const": "never"
+        }
+      ]
+    },
+    "DockerPort": {
+      "type": "object",
+      "properties": {
+        "container": {
+          "description": "Port inside the container.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "host": {
+          "description": "Port on the Docker host. Defaults to `container`.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "protocol": {
+          "$ref": "#/$defs/Protocol",
+          "default": "tcp"
+        },
+        "ip": {
+          "description": "Host address to listen on, e.g. `127.0.0.1`. Default: all addresses.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "container"
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp"
+      ]
+    },
+    "DockerMount": {
+      "description": "A mount, discriminated by `type`.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "volume",
+            "bind",
+            "tmpfs"
+          ],
+          "description": "`volume`: A named volume from the project's `volumes`.\n`bind`: A directory or file on the Docker host.\n`tmpfs`: An in-memory filesystem."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "volume"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "DockerVolumeMount",
+            "required": [
+              "type",
+              "source",
+              "target"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "volume"
+              },
+              "source": {
+                "description": "Key in the project's `volumes`.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+              },
+              "target": {
+                "description": "Path inside the container.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "read_only": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bind"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "DockerBindMount",
+            "required": [
+              "type",
+              "source",
+              "target"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "bind"
+              },
+              "source": {
+                "description": "Absolute path on the Docker host.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "target": {
+                "description": "Path inside the container.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "read_only": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tmpfs"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "DockerTmpfsMount",
+            "required": [
+              "type",
+              "target"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "tmpfs"
+              },
+              "target": {
+                "description": "Path inside the container.",
+                "type": "string",
+                "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^/"
+              },
+              "size": {
+                "description": "Size limit. Default: half the host's memory.",
+                "$ref": "#/$defs/Size"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "NetworkMode": {
+      "type": "string",
+      "enum": [
+        "host",
+        "none"
+      ]
+    },
+    "RestartPolicy": {
+      "type": "string",
+      "enum": [
+        "no",
+        "always",
+        "unless-stopped",
+        "on-failure"
+      ]
+    },
+    "DockerNetwork": {
+      "description": "A project network.",
+      "type": "object",
+      "properties": {
+        "driver": {
+          "description": "Network driver. Default `bridge`.",
+          "type": "string"
+        },
+        "internal": {
+          "description": "No outside access: containers on it can only reach each other.",
+          "type": "boolean",
+          "default": false
+        },
+        "external": {
+          "description": "Use an existing network instead of creating one. Jade never deletes it.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Docker name. Default `<project>_<key>`, or `<key>` when `external`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DockerVolume": {
+      "description": "A named volume. Volumes survive container replacement and `destroy`.",
+      "type": "object",
+      "properties": {
+        "driver": {
+          "description": "Volume driver. Default `local`.",
+          "type": "string"
+        },
+        "external": {
+          "description": "Use an existing volume instead of creating one.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Docker name. Default `<project>_<key>`, or `<key>` when `external`.",
+          "type": "string",
+          "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "host",
+        "pve-vm",
+        "pve-lxc",
+        "docker"
+      ],
+      "description": "`host`: An existing Linux or Windows machine, reached over SSH, WinRM, or locally.\n`pve-vm`: A Proxmox VE virtual machine, plus (optionally) the OS inside it.\n`pve-lxc`: A Proxmox VE LXC container, plus (optionally) the OS inside it.\n`docker`: A set of Docker containers, Compose-style, on a local or remote Docker engine."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "host"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "title": "HostConfig",
+        "required": [
+          "kind",
+          "jade",
+          "connection",
+          "os"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "host"
+          },
+          "$schema": {
+            "description": "Editor hint: path or URL of the Jade JSON Schema. Ignored by Jade.",
+            "type": "string"
+          },
+          "jade": {
+            "description": "Spec version. Always `1`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "const": 1
+          },
+          "connection": {
+            "$ref": "#/$defs/HostConnection"
+          },
+          "os": {
+            "$ref": "#/$defs/Os"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "pve-vm"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "title": "PveVmConfig",
+        "required": [
+          "kind",
+          "jade",
+          "pve",
+          "vm"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "pve-vm"
+          },
+          "$schema": {
+            "description": "Editor hint: path or URL of the Jade JSON Schema. Ignored by Jade.",
+            "type": "string"
+          },
+          "jade": {
+            "description": "Spec version. Always `1`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "const": 1
+          },
+          "pve": {
+            "$ref": "#/$defs/PveAccess"
+          },
+          "vm": {
+            "$ref": "#/$defs/Vm"
+          },
+          "connection": {
+            "description": "How to reach the OS inside the VM to apply `os`. Default `qemu-agent`.",
+            "$ref": "#/$defs/VmGuestConnection"
+          },
+          "os": {
+            "description": "The OS inside the VM. Omit to only manage the VM itself.",
+            "$ref": "#/$defs/Os"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "pve-lxc"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "title": "PveLxcConfig",
+        "required": [
+          "kind",
+          "jade",
+          "pve",
+          "lxc"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "pve-lxc"
+          },
+          "$schema": {
+            "description": "Editor hint: path or URL of the Jade JSON Schema. Ignored by Jade.",
+            "type": "string"
+          },
+          "jade": {
+            "description": "Spec version. Always `1`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "const": 1
+          },
+          "pve": {
+            "$ref": "#/$defs/PveAccess"
+          },
+          "lxc": {
+            "$ref": "#/$defs/Lxc"
+          },
+          "connection": {
+            "description": "How to reach the OS inside the container to apply `os`. Default `pct`\nwith `pve.via: \"host\"`; required with `pve.via: \"api\"`.",
+            "$ref": "#/$defs/LxcGuestConnection"
+          },
+          "os": {
+            "description": "The OS inside the container. Omit to only manage the container itself.",
+            "$ref": "#/$defs/LinuxOnlyOs"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "docker"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "title": "DockerConfig",
+        "required": [
+          "kind",
+          "jade",
+          "project",
+          "services"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "docker"
+          },
+          "$schema": {
+            "description": "Editor hint: path or URL of the Jade JSON Schema. Ignored by Jade.",
+            "type": "string"
+          },
+          "jade": {
+            "description": "Spec version. Always `1`.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "const": 1
+          },
+          "docker": {
+            "description": "Where the Docker engine runs. Default `{ \"via\": \"local\" }`.",
+            "$ref": "#/$defs/DockerAccess",
+            "default": {
+              "via": "local",
+              "sudo": false
+            }
+          },
+          "project": {
+            "description": "Project name. Prefixes container, network and volume names, and labels\neverything Jade creates so it can find it again.",
+            "type": "string",
+            "maxLength": 63,
+            "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-z0-9][a-z0-9_-]*$"
+          },
+          "services": {
+            "description": "The containers, by service name.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/DockerService"
+            },
+            "propertyNames": {
+              "pattern": "^\\$\\{(?:file|env):[^}]+\\}$|^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
+            },
+            "minProperties": 1
+          },
+          "networks": {
+            "description": "Networks, by key. A `default` network is created for services that\nlist none; declare `default` to configure it.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/DockerNetwork"
+            }
+          },
+          "volumes": {
+            "description": "Named volumes, by key.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/DockerVolume"
+            }
+          },
+          "remove_orphans": {
+            "description": "Remove containers of this project whose service is no longer listed. Default true.",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}
