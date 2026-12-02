@@ -237,13 +237,13 @@ mod tests {
 
     #[test]
     fn validate_object_and_text() {
-        let cfg = json!({ "jade": 1, "kind": "host", "connection": { "type": "local" }, "os": { "family": "linux" } });
+        let cfg = json!({ "jade": 1, "kind": "host", "connection": { "type": "ssh", "host": "10.0.0.5" }, "os": { "family": "linux" } });
         let r = req(json!({ "method": "validate", "config": cfg }));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["result"]["kind"], "host");
 
         let text = r#"// comment
-        { "jade": 1, "kind": "host", "connection": { "type": "local" }, "os": { "family": "linux", "bogus": 1 } }"#;
+        { "jade": 1, "kind": "host", "connection": { "type": "ssh", "host": "10.0.0.5" }, "os": { "family": "linux", "bogus": 1 } }"#;
         let r = req(json!({ "method": "validate", "config": text }));
         assert_eq!(r["ok"], false);
         assert_eq!(r["error"]["code"], "invalid_config");
