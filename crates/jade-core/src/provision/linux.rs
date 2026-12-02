@@ -861,6 +861,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")] // runs the Linux scripts on this machine
     fn exec_env_and_cwd() {
         let d = LinuxExecDetailed {
             run: "echo $A".into(),
@@ -878,6 +879,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")] // runs the Linux scripts on this machine
     fn file_step_check_and_apply_locally() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/f.txt");

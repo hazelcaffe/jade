@@ -35,7 +35,7 @@
         "build:ts": "tsc -p tsconfig.json",
         "gen": "cargo run -q -p jade-cli -- typescript -o src/spec.ts && cargo run -q -p jade-cli -- schema -o ../../schema/jade.schema.json",
         "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ../../examples/tsconfig.json --noEmit",
-        "test": "npm run build:ts && node --test test/"
+        "test": "npm run build:ts && node --test"
     },
     "dependencies": {
         "koffi": "^2.9.0"
