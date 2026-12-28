@@ -18,17 +18,18 @@ const project = `jadesdk${process.pid}`;
 
 test("docker project lifecycle", { skip: !dockerAvailable() && "no Docker engine" }, async (t) => {
     const stack = new DockerProject(project)
-        .volume("data")
-        .service("cache", "redis:alpine", {
-            volumes: [{ type: "volume", source: "data", target: "/data" }],
+        .service("cache", {
+            image: "redis:alpine",
+            volumes: ["data:/data"],
             memory: "128M",
         })
-        .service("app", "alpine:3", {
+        .service("app", {
+            image: "alpine:3",
             command: ["sleep", "infinity"],
             init: true,
             depends_on: ["cache"],
             env: { CACHE_URL: "redis://cache:6379" },
-            os: (os) => os.file("/etc/jade-test", "ok\n"),
+            os: { files: { "/etc/jade-test": "ok\n" } },
         });
     t.after(async () => {
         await stack.destroy({ confirm: true });
@@ -48,7 +49,12 @@ test("docker project lifecycle", { skip: !dockerAvailable() && "no Docker engine
     const again = await stack.apply();
     assert.equal(again.changed, false, "a second apply changes nothing");
 
-    stack.service("app", "alpine:3", { command: ["sleep", "infinity"], init: true, env: { CACHE_URL: "changed" } });
+    stack.service("app", {
+        image: "alpine:3",
+        command: ["sleep", "infinity"],
+        init: true,
+        env: { CACHE_URL: "changed" },
+    });
     const plan = await stack.plan();
     const replace = plan.actions.find((a) => a.resource === "service/app");
     assert.equal(replace.op, "replace");

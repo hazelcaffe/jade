@@ -1,8 +1,12 @@
 // The engine client shared by both API styles: the `Jade` class, result
 // types and errors. Every call goes through libjade (Rust) over FFI.
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parseEnv } from "node:util";
+import { logEvent, logReport } from "./log.js";
 import { loadNative, type NativeBinding } from "./native.js";
-import type { Config } from "./spec.js";
+import type { Config, HostConnection, Os } from "./spec.js";
 
 // ---------------------------------------------------------------------------
 // Results
@@ -62,22 +66,39 @@ export type JadeEvent =
     | { type: "warning"; message: string }
     | { type: "info"; message: string };
 
+/** Everything a command printed, and its exit code. */
+export interface CommandOutput {
+    code: number;
+    stdout: string;
+    stderr: string;
+}
+
 /** An error from the engine. */
 export class JadeError extends Error {
     override readonly name = "JadeError";
     /** `invalid_config`, `connect`, `command`, `pve`, `timeout`, ... */
     readonly code: string;
     /** For `invalid_config`: what is wrong, and where. */
-    readonly diagnostics: Diagnostic[];
+    declare readonly diagnostics: Diagnostic[];
     /** For failed runs: what happened before the failure. */
-    readonly report: Report | undefined;
+    declare readonly report: Report | undefined;
+    /** For a failed `run`: what the command printed, and its exit code. */
+    declare readonly output: CommandOutput | undefined;
 
-    constructor(code: string, message: string, diagnostics: Diagnostic[] = [], report?: Report) {
+    constructor(
+        code: string,
+        message: string,
+        diagnostics: Diagnostic[] = [],
+        { report, output }: { report?: Report | undefined; output?: CommandOutput } = {},
+    ) {
         const details = diagnostics.map((d) => `\n  ${d.severity} at ${d.path || "/"}: ${d.message}`).join("");
         super(message + details);
         this.code = code;
-        this.diagnostics = diagnostics;
-        this.report = report;
+        // Not enumerable: the message says what went wrong, and Node prints every other
+        // property of an uncaught error below it.
+        Object.defineProperty(this, "report", { value: report });
+        Object.defineProperty(this, "output", { value: output });
+        Object.defineProperty(this, "diagnostics", { value: diagnostics });
     }
 }
 
@@ -90,7 +111,10 @@ export interface JadeOptions {
     library?: string;
     /** Directory `${file:...}` and `files[].source` resolve against. Default: `process.cwd()`. */
     baseDir?: string;
-    /** Values for `${env:...}`, taking precedence over `process.env`. */
+    /**
+     * Values for `${env:...}`, taking precedence over `process.env`. Names in
+     * neither are looked up in a `.env` file next to your script, then in `baseDir`.
+     */
     env?: Record<string, string>;
 }
 
@@ -101,8 +125,18 @@ export interface CallOptions {
 }
 
 export interface RunOptions extends CallOptions {
+    /** Print what happens as it happens. */
+    log?: boolean;
     /** Live progress. */
     onEvent?: (event: JadeEvent) => void;
+}
+
+/** Options for running one command. */
+export interface CommandOptions {
+    /** Run as root through `sudo`. Default: the connection's `sudo`, or false. */
+    sudo?: boolean;
+    /** `"windows"` runs the command in PowerShell. Default: Linux, or Windows over WinRM. */
+    family?: Os["family"];
 }
 
 export interface ValidateOptions extends CallOptions {
@@ -167,14 +201,37 @@ export class Jade {
         return this.#sync<Config>(this.#request("resolve", config, options));
     }
 
+    /**
+     * Run a command and return what it printed to stdout, without the final
+     * newline. Throws a {@link JadeError} with `output` if it exits non-zero.
+     */
+    async run(connection: HostConnection, command: string, options: CommandOptions = {}): Promise<string> {
+        const family = options.family ?? (connection.type === "winrm" ? "windows" : "linux");
+        const config = { jade: 1, kind: "host", connection, os: { family } } as Config;
+        const output = await this.#async<CommandOutput>(
+            this.#request("run", config, {}, { command, sudo: options.sudo }),
+        );
+        if (output.code !== 0) {
+            const details = (output.stderr.trim() || output.stdout.trim()).split("\n").slice(-20).join("\n");
+            const name = command.trim().split("\n")[0] ?? "";
+            throw new JadeError(
+                "command",
+                `\`${name}\` failed on ${labelOf(config)} (exit ${output.code})${details && `:\n${details}`}`,
+                [],
+                { output },
+            );
+        }
+        return output.stdout.replace(/(\r?\n)+$/, "");
+    }
+
     /** What `apply` would change. Reads live state; changes nothing. */
     plan(config: ConfigInput, options: RunOptions = {}): Promise<Report> {
-        return this.#async<Report>(this.#request("plan", config, options), options.onEvent);
+        return this.#report(this.#request("plan", config, options), options);
     }
 
     /** Converge the target to the config. */
     apply(config: ConfigInput, options: RunOptions = {}): Promise<Report> {
-        return this.#async<Report>(this.#request("apply", config, options), options.onEvent);
+        return this.#report(this.#request("apply", config, options), options);
     }
 
     /**
@@ -183,24 +240,32 @@ export class Jade {
      * `confirm: true` it only reports what it would delete.
      */
     destroy(config: ConfigInput, options: DestroyOptions = {}): Promise<Report> {
-        return this.#async<Report>(
-            this.#request("destroy", config, options, { confirm: options.confirm ?? false }),
-            options.onEvent,
-        );
+        return this.#report(this.#request("destroy", config, options, { confirm: options.confirm ?? false }), options);
     }
 
     #request(method: string, config: ConfigInput, options: CallOptions, extra: Record<string, unknown> = {}) {
+        const baseDir = options.baseDir ?? this.#options.baseDir ?? process.cwd();
         return {
             method,
             config,
-            base_dir: options.baseDir ?? this.#options.baseDir ?? process.cwd(),
-            env: { ...this.#options.env, ...options.env },
+            base_dir: baseDir,
+            env: { ...readDotenv(baseDir), ...this.#options.env, ...options.env },
             ...extra,
         };
     }
 
     #sync<T>(request: object): T {
         return unwrap<T>(this.#native.callSync(JSON.stringify(request)));
+    }
+
+    async #report(request: object, { log, onEvent }: RunOptions): Promise<Report> {
+        if (!log) return await this.#async<Report>(request, onEvent);
+        const report = await this.#async<Report>(request, (e) => {
+            logEvent(e);
+            onEvent?.(e);
+        });
+        logReport(report);
+        return report;
     }
 
     async #async<T>(request: object, onEvent?: (e: JadeEvent) => void): Promise<T> {
@@ -215,7 +280,22 @@ export class Jade {
 function unwrap<T>(raw: string): T {
     const res = JSON.parse(raw) as Response<T>;
     if (res.ok) return res.result;
-    throw new JadeError(res.error.code, res.error.message, res.error.diagnostics ?? [], res.error.report);
+    throw new JadeError(res.error.code, res.error.message, res.error.diagnostics ?? [], { report: res.error.report });
+}
+
+/** `.env` next to the running script, then in `baseDir`. Variables that are already set win. */
+function readDotenv(baseDir: string): Record<string, string> {
+    const script = process.argv[1];
+    const out: Record<string, string> = {};
+    for (const dir of new Set([baseDir, ...(script ? [dirname(script)] : [])])) {
+        try {
+            Object.assign(out, parseEnv(readFileSync(join(dir, ".env"), "utf8")));
+        } catch {
+            // No readable file here. If a variable is missing, the engine says which.
+        }
+    }
+    for (const name of Object.keys(out)) if (process.env[name]) delete out[name];
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +305,7 @@ function unwrap<T>(raw: string): T {
 let defaultOptions: JadeOptions = {};
 let defaultClient: Jade | undefined;
 
-/** Set the options of the default client used by the functional API and by deployments without `.using()`. */
+/** Set the options of the default client behind both APIs. */
 export function configure(options: JadeOptions): void {
     defaultOptions = { ...options };
     defaultClient = undefined;
@@ -249,6 +329,8 @@ export type Outcome<T = Config> =
 export interface BatchOptions extends CallOptions {
     /** How many targets run at once. Default 4. */
     concurrency?: number;
+    /** Print what happens as it happens, tagged with the target's label. */
+    log?: boolean;
     /** Live progress, tagged with the target's label. */
     onEvent?: (event: JadeEvent, target: string) => void;
 }
@@ -266,7 +348,7 @@ export async function runBatch<T>(
     const out: Outcome<T>[] = new Array(items.length);
     const limit = Math.max(1, options.concurrency ?? 4);
     let next = 0;
-    const { onEvent, concurrency: _concurrency, ...call } = options;
+    const { onEvent, log, concurrency: _concurrency, ...call } = options;
     async function worker(): Promise<void> {
         while (next < items.length) {
             const i = next++;
@@ -275,11 +357,17 @@ export async function runBatch<T>(
             try {
                 const config = toConfig(item);
                 target = labelOf(config);
-                const runOptions: RunOptions = onEvent ? { ...call, onEvent: (e) => onEvent(e, target) } : { ...call };
-                out[i] = { ok: true, item, target, report: await run(item, config, runOptions) };
+                const listen = (e: JadeEvent): void => {
+                    if (log) logEvent(e, target);
+                    onEvent?.(e, target);
+                };
+                const report = await run(item, config, log || onEvent ? { ...call, onEvent: listen } : call);
+                if (log) logReport(report, target);
+                out[i] = { ok: true, item, target, report };
             } catch (e) {
                 const error =
                     e instanceof JadeError ? e : new JadeError("other", e instanceof Error ? e.message : String(e));
+                if (log) console.error(`[${target}] ✗ ${error.message}`);
                 out[i] = { ok: false, item, target, error };
             }
         }

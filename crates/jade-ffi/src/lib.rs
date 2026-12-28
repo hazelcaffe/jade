@@ -11,9 +11,11 @@
 //! void jade_string_free(char *s);
 //! ```
 //!
-//! Request: `{ "method": "validate" | "plan" | "apply" | "destroy" | "schema",
+//! Request: `{ "method": "validate" | "plan" | "apply" | "destroy" | "schema" | "run",
 //! "config": <object, or JSONC text>, "base_dir": "...", "interpolate": true,
 //! "env": { "NAME": "value" }, "confirm": false }`.
+//! `run` takes a `host` config plus `"command"` and `"sudo"`, and returns
+//! `{ "code", "stdout", "stderr" }`.
 //!
 //! Response: `{ "ok": true, "result": ... }` or
 //! `{ "ok": false, "error": { "code", "message", "diagnostics"? } }`.
@@ -46,6 +48,10 @@ struct Request {
     env: HashMap<String, String>,
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    sudo: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -141,6 +147,26 @@ fn handle(request: &str, on_event: &mut EventFn) -> Value {
             Ok(l) => report_value(jade_core::destroy(&l, req.confirm, &mut observer)),
             Err(e) => e,
         },
+        "run" => {
+            let loaded = match load(&req) {
+                Ok(l) => l,
+                Err(e) => return e,
+            };
+            let jade_core::Config::Host(host) = &loaded.config else {
+                return error("bad_request", "`run` needs a `host` config", None);
+            };
+            let Some(command) = &req.command else {
+                return error("bad_request", "`command` is required", None);
+            };
+            match jade_core::run_command(host, command, req.sudo) {
+                Ok(out) => json!({ "ok": true, "result": {
+                    "code": out.code,
+                    "stdout": out.stdout_str(),
+                    "stderr": out.stderr_str(),
+                }}),
+                Err(e) => error(e.code(), e.to_string(), None),
+            }
+        }
         other => error("bad_request", format!("unknown method `{other}`"), None),
     }
 }
@@ -255,6 +281,19 @@ mod tests {
         let cfg = json!({ "jade": 1, "kind": "host", "connection": { "type": "ssh", "host": "${env:JADE_FFI_TEST_HOST}" }, "os": { "family": "linux" } });
         let r = req(json!({ "method": "resolve", "config": cfg, "env": { "JADE_FFI_TEST_HOST": "10.9.8.7" } }));
         assert_eq!(r["result"]["connection"]["host"], "10.9.8.7", "{r}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn run_returns_all_output_and_the_exit_code() {
+        let cfg = json!({ "jade": 1, "kind": "host", "connection": { "type": "local" }, "os": { "family": "linux" } });
+        let run = |command: &str| req(json!({ "method": "run", "config": cfg, "command": command }));
+        let r = run("seq 500; echo oops >&2; exit 3");
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"]["code"], 3);
+        assert_eq!(r["result"]["stdout"].as_str().unwrap().lines().count(), 500);
+        assert_eq!(r["result"]["stderr"], "oops\n");
+        assert_eq!(req(json!({ "method": "run", "config": cfg }))["error"]["code"], "bad_request");
     }
 
     #[test]

@@ -1,49 +1,104 @@
-// Small constructors for the pieces of a config, shared by both API styles.
-// Each returns a plain spec object: nothing here talks to the engine.
+// Connections and the other small pieces of a config. Each function returns a
+// plain object: nothing here talks to a machine.
 
+import { dockerAccess } from "./setup.js";
 import type {
-    Config,
     DockerAccess,
     DockerConnection,
-    DockerHostAccess,
-    DockerLocalAccess,
     GuestSshConnection,
-    LinuxOs,
     LocalConnection,
+    PveAccess,
     PveApiAccess,
-    PveHostAccess,
     SshConnection,
     WindowsAdmin,
     WindowsImage,
     WindowsInstall,
-    WindowsOs,
     WinrmConnection,
 } from "./spec.js";
 
-// --- Configs ---------------------------------------------------------------
+// --- Machines ---------------------------------------------------------------
+
+/** Split `user@host:port`; the user and port are optional. IPv6 with a port needs brackets. */
+function parseTarget(target: string): { host: string; user?: string; port?: number } {
+    const at = target.lastIndexOf("@");
+    const user = target.slice(0, Math.max(at, 0));
+    const address = target.slice(at + 1);
+    // One colon is a port. More are a bare IPv6 address, and `${env:...}` is left for the engine.
+    const match = address.startsWith("$") ? null : /^(?:\[([^\]]+)\]|([^:[\]]+))(?::(\d+))?$/.exec(address);
+    const host = match?.[1] ?? match?.[2] ?? address;
+    if (!host || at === 0) throw new TypeError(`expected "user@host" or "user@host:port", got "${target}"`);
+    return { host, ...(user && { user }), ...(match?.[3] && { port: Number(match[3]) }) };
+}
 
 /**
- * Declare a config. It only checks types: the object comes back unchanged, so
- * it stays plain JSON you could also write to a `.jsonc` file.
+ * A machine over SSH. Without a password or key, Jade tries your SSH agent
+ * and the usual keys in `~/.ssh`. The user defaults to root.
+ *
+ * ```ts
+ * ssh("root@192.168.0.10")
+ * ssh("hazel@nas:2222", { password: env("NAS_PASSWORD") })
+ * ```
  */
-export function defineConfig<const T extends Config>(config: T): T {
-    return config;
-}
-
-// --- OS ---------------------------------------------------------------------
-
-/** A Linux `os` section. */
-export function linux(os: Omit<LinuxOs, "family"> = {}): LinuxOs {
-    return { family: "linux", ...os };
-}
-
-/** A Windows `os` section. */
-export function windows(os: Omit<WindowsOs, "family"> = {}): WindowsOs {
-    return { family: "windows", ...os };
+export function ssh(target: string, options: Omit<SshConnection, "type" | "host"> = {}): SshConnection {
+    return { type: "ssh", ...parseTarget(target), ...options };
 }
 
 /**
- * An unattended Windows install for `vm.install`. `admin` is the built-in
+ * A Windows machine over WinRM (HTTPS).
+ *
+ * ```ts
+ * winrm("Administrator@192.168.0.20", { password: env("WIN_PASSWORD"), verify_tls: false })
+ * ```
+ */
+export function winrm(
+    target: string,
+    options: Omit<WinrmConnection, "type" | "host" | "user"> & { user?: string },
+): WinrmConnection {
+    const { user = options.user, ...address } = parseTarget(target);
+    if (!user) throw new TypeError(`winrm needs a user: "Administrator@${target}"`);
+    return { type: "winrm", ...address, ...options, user: options.user ?? user };
+}
+
+/** This machine. */
+export function local(options: Omit<LocalConnection, "type"> = {}): LocalConnection {
+    return { type: "local", ...options };
+}
+
+/** A running Docker container, here or on another machine: `container("web", ssh("root@nas"))`. */
+export function container(name: string, docker?: DockerInput): DockerConnection {
+    return { type: "docker", container: name, ...(docker && { docker: dockerAccess(docker) }) };
+}
+
+/** SSH to a Proxmox guest. Leave out the address to use its static IP, or ask Proxmox for it. */
+export function guestSsh(options: Omit<GuestSshConnection, "type"> = {}): GuestSshConnection {
+    return { type: "ssh", ...options };
+}
+
+// --- Platforms --------------------------------------------------------------
+
+/** Where Docker runs: `ssh(...)` for another machine. */
+export type DockerInput = DockerAccess | SshConnection;
+
+/** How to reach Proxmox VE: `pveApi(...)`, or `ssh(...)` to the host itself. */
+export type PveInput = PveAccess | SshConnection;
+
+/**
+ * Proxmox VE through its API, with an API token. A bare address means
+ * `https://<address>:8006`.
+ */
+export function pveApi(
+    address: string,
+    token: { id: string; secret: string },
+    options: Omit<PveApiAccess, "via" | "url" | "auth"> = {},
+): PveApiAccess {
+    const url = /^(https?:\/\/|\$)/.test(address)
+        ? address
+        : `https://${address}${/^(\[.*\]|[^:]+)$/.test(address) ? ":8006" : ""}`;
+    return { via: "api", url, auth: { type: "token", ...token }, ...options };
+}
+
+/**
+ * An unattended Windows install, for a VM's `install`. `admin` is the built-in
  * Administrator's password, or `{ user, password }` for a new admin account.
  *
  * ```ts
@@ -63,65 +118,4 @@ export function windowsInstall(
         drivers,
         ...options,
     };
-}
-
-// --- Connections ------------------------------------------------------------
-
-/** SSH to a host. */
-export function ssh(host: string, options: Omit<SshConnection, "type" | "host"> = {}): SshConnection {
-    return { type: "ssh", host, ...options };
-}
-
-/** SSH to a PVE guest; leave out `host` to use its static IP or ask PVE for it. */
-export function guestSsh(options: Omit<GuestSshConnection, "type"> = {}): GuestSshConnection {
-    return { type: "ssh", ...options };
-}
-
-/** WinRM over HTTPS with Basic auth. */
-export function winrm(
-    host: string,
-    user: string,
-    password: string,
-    options: Omit<WinrmConnection, "type" | "host" | "user" | "password"> = {},
-): WinrmConnection {
-    return { type: "winrm", host, user, password, ...options };
-}
-
-/** The machine the SDK runs on. */
-export function local(options: Omit<LocalConnection, "type"> = {}): LocalConnection {
-    return { type: "local", ...options };
-}
-
-/** `docker exec` into an existing container. */
-export function dockerExec(container: string, docker?: DockerAccess): DockerConnection {
-    return docker ? { type: "docker", container, docker } : { type: "docker", container };
-}
-
-// --- Platforms --------------------------------------------------------------
-
-/** Proxmox VE over its REST API with an API token. */
-export function pveApi(
-    url: string,
-    token: { id: string; secret: string },
-    options: Omit<PveApiAccess, "via" | "url" | "auth"> = {},
-): PveApiAccess {
-    return { via: "api", url, auth: { type: "token", ...token }, ...options };
-}
-
-/** Proxmox VE through the host itself (SSH + `pvesh`); enables `pct` for LXC `os`. */
-export function pveHost(
-    connection: SshConnection,
-    options: Omit<PveHostAccess, "via" | "connection"> = {},
-): PveHostAccess {
-    return { via: "host", connection, ...options };
-}
-
-/** The Docker engine on this machine. */
-export function dockerLocal(options: Omit<DockerLocalAccess, "via"> = {}): DockerLocalAccess {
-    return { via: "local", ...options };
-}
-
-/** The Docker engine on another machine, over SSH. */
-export function dockerHost(connection: SshConnection): DockerHostAccess {
-    return { via: "host", connection };
 }

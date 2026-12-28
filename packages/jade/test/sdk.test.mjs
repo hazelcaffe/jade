@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,4 +110,47 @@ test("failed runs reject with the partial report", async () => {
         assert.equal(e.report.actions[1].status, "failed");
         return true;
     });
+});
+
+/** Run a script the way a user would: `node script.mjs`, from another directory. */
+function script(body, { dotenv, env } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "jade-script-"));
+    if (dotenv) writeFileSync(join(dir, ".env"), dotenv);
+    const sdk = JSON.stringify(new URL("../dist/index.js", import.meta.url).href);
+    writeFileSync(join(dir, "script.mjs"), `import * as jade from ${sdk};\n${body}`);
+    return execFileSync(process.execPath, [join(dir, "script.mjs")], {
+        cwd: tmpdir(),
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+        stdio: "pipe",
+    });
+}
+
+test("env() reads .env next to the script; the real environment wins", () => {
+    const body = `console.log(jade.resolve(jade.host(jade.ssh("nas", { password: jade.env("JADE_T") }), {})).connection.password);`;
+    const dotenv = "JADE_T='from file'\n";
+    assert.equal(script(body, { dotenv }), "from file\n");
+    assert.equal(script(body, { dotenv, env: { JADE_T: "from env" } }), "from env\n");
+    assert.throws(() => script(body), /JADE_T/, "a missing variable is named");
+});
+
+test("log prints progress", () => {
+    const body = `
+        const here = jade.local({ sudo: false });
+        const setup = { files: { [process.argv[1] + ".out"]: "x" }, exec: { run: "echo hello", creates: process.argv[1] + ".done" } };
+        await jade.apply(here, setup, { log: true });
+        console.log("--");
+        await jade.applyAll([jade.host(here, { files: setup.files })], { log: true });`;
+    const [first, second] = script(body).split("--\n");
+    assert.match(first, /✓ os\/files\[.*\]: /);
+    assert.match(first, /✓ os\/exec\/0: run: echo hello\n {4}hello\n/);
+    assert.match(second, /\[host\/local\] ✓ nothing to change\n$/);
+});
+
+test("an uncaught error is short", () => {
+    assert.throws(
+        () => script(`await jade.run(jade.local(), "echo nope >&2; exit 2");`),
+        (e) =>
+            /JadeError: .*failed on host\/local \(exit 2\):\nnope/.test(e.stderr) && !e.stderr.includes("diagnostics"),
+    );
 });

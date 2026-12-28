@@ -1,18 +1,20 @@
-// The object-oriented API: a deployment is an object you configure with
-// fluent methods and then validate, plan, apply or destroy.
+// The object-oriented API: a machine, VM, container or Docker project is an
+// object. Say what it should look like, then apply it.
 //
-//   import { PveVm, LinuxSystem, Fleet } from "@jade-iac/sdk/oop";
+//   import { Host } from "@jade-iac/sdk/oop";
 //
-//   const web = new PveVm(pve, { id: 120, name: "web-01", ... })
-//       .linux((os) => os.install("nginx").service("nginx"));
-//   await web.apply({ onEvent: console.log });
+//   const web = new Host("root@192.168.0.10");
+//   console.log(await web.run("uptime"));
+//   await web.install("nginx").service("nginx").apply();
 
+import { type DockerInput, type PveInput, ssh } from "./builders.js";
+import { dockerProject, type LxcInput, pveLxc, pveVm, type VmInput } from "./configs.js";
 import {
     type BatchOptions,
     type CallOptions,
+    type CommandOptions,
     type DestroyOptions,
     defaultJade,
-    type Jade,
     labelOf,
     type Outcome,
     type Report,
@@ -21,260 +23,41 @@ import {
     type ValidateOptions,
     type Validation,
 } from "./engine.js";
-import type { DeepPartial } from "./functional-api.js";
-import { merge } from "./functional-api.js";
+import { append, type DeepPartial, merge } from "./merge.js";
+import { type LinuxSetup, type ServiceInput, toOs, type WindowsSetup } from "./setup.js";
 import type {
     Config,
-    DockerAccess,
     DockerConfig,
     DockerNetwork,
-    DockerService,
     DockerVolume,
     File,
     HostConfig,
     HostConnection,
     LinuxExec,
-    LinuxOs,
-    LinuxPackageManager,
-    LinuxSshServer,
     LinuxUser,
     Lxc,
     LxcGuestConnection,
     Os,
-    PveAccess,
     PveLxcConfig,
     PveVmConfig,
-    RegistryType,
     Service,
+    SshConnection,
     Vm,
     VmGuestConnection,
-    VmInstall,
     WindowsExec,
-    WindowsOs,
-    WindowsPackageManager,
-    WindowsSshServer,
     WindowsUser,
 } from "./spec.js";
-
-// ---------------------------------------------------------------------------
-// OS builders
-// ---------------------------------------------------------------------------
-
-/** Settings shared by both OS builders. */
-abstract class SystemBuilder<O extends Os> {
-    protected readonly os: O;
-
-    protected constructor(os: O) {
-        this.os = os;
-    }
-
-    hostname(name: string): this {
-        this.os.hostname = name;
-        return this;
-    }
-
-    timezone(tz: string): this {
-        this.os.timezone = tz;
-        return this;
-    }
-
-    /** Groups to create. */
-    group(...names: string[]): this {
-        this.os.groups = [...(this.os.groups ?? []), ...names];
-        return this;
-    }
-
-    /** A managed file. `content` is the file's text; pass an object for more options. */
-    file(path: string, content: string | Omit<File, "path">): this {
-        const f: File = typeof content === "string" ? { path, content } : { path, ...content };
-        this.os.files = [...(this.os.files ?? []), f];
-        return this;
-    }
-
-    /** A managed directory. */
-    directory(path: string, options: Omit<File, "path" | "type" | "content" | "source"> = {}): this {
-        return this.file(path, { type: "directory", ...options });
-    }
-
-    /** A service; enabled and running unless told otherwise. */
-    service(name: string, service: Service = { enabled: true, state: "running" }): this {
-        this.os.services = { ...this.os.services, [name]: service };
-        return this;
-    }
-
-    /** The `os` section. A copy: later changes to the builder don't affect it. */
-    build(): O {
-        return structuredClone(this.os);
-    }
-
-    toJSON(): O {
-        return this.build();
-    }
-}
-
-/** Builds a Linux `os` section. */
-export class LinuxSystem extends SystemBuilder<LinuxOs> {
-    constructor(os: Omit<LinuxOs, "family"> = {}) {
-        super({ family: "linux", ...structuredClone(os) });
-    }
-
-    packageManager(manager: LinuxPackageManager): this {
-        this.os.packages = { ...this.os.packages, manager };
-        return this;
-    }
-
-    install(...packages: string[]): this {
-        const p = this.os.packages ?? {};
-        this.os.packages = { ...p, install: [...(p.install ?? []), ...packages] };
-        return this;
-    }
-
-    uninstall(...packages: string[]): this {
-        const p = this.os.packages ?? {};
-        this.os.packages = { ...p, remove: [...(p.remove ?? []), ...packages] };
-        return this;
-    }
-
-    /** Upgrade all packages on every apply. */
-    upgrade(on = true): this {
-        this.os.packages = { ...this.os.packages, upgrade: on };
-        return this;
-    }
-
-    user(name: string, user: LinuxUser = {}): this {
-        this.os.users = { ...this.os.users, [name]: user };
-        return this;
-    }
-
-    sshServer(config: LinuxSshServer = {}): this {
-        this.os.ssh_server = config;
-        return this;
-    }
-
-    exec(...commands: LinuxExec[]): this {
-        this.os.exec = [...(this.os.exec ?? []), ...commands];
-        return this;
-    }
-}
-
-/** Builds a Windows `os` section. */
-export class WindowsSystem extends SystemBuilder<WindowsOs> {
-    constructor(os: Omit<WindowsOs, "family"> = {}) {
-        super({ family: "windows", ...structuredClone(os) });
-    }
-
-    packageManager(manager: WindowsPackageManager): this {
-        this.os.packages = { ...this.os.packages, manager };
-        return this;
-    }
-
-    install(...packages: string[]): this {
-        const p = this.os.packages ?? {};
-        this.os.packages = { ...p, install: [...(p.install ?? []), ...packages] };
-        return this;
-    }
-
-    uninstall(...packages: string[]): this {
-        const p = this.os.packages ?? {};
-        this.os.packages = { ...p, remove: [...(p.remove ?? []), ...packages] };
-        return this;
-    }
-
-    /** Windows features (Server) or optional features (client). */
-    feature(...names: string[]): this {
-        this.os.features = [...(this.os.features ?? []), ...names];
-        return this;
-    }
-
-    /** Windows capabilities, e.g. `OpenSSH.Server~~~~0.0.1.0`. */
-    capability(...names: string[]): this {
-        this.os.capabilities = [...(this.os.capabilities ?? []), ...names];
-        return this;
-    }
-
-    user(name: string, user: WindowsUser = {}): this {
-        this.os.users = { ...this.os.users, [name]: user };
-        return this;
-    }
-
-    /** A registry value; the type is inferred from `value` unless given. */
-    registry(key: string, name: string, value: string | number | string[] | number[], type?: RegistryType): this {
-        const entry = type ? { key, name, value, type } : { key, name, value };
-        this.os.registry = [...(this.os.registry ?? []), entry];
-        return this;
-    }
-
-    sshServer(config: WindowsSshServer = {}): this {
-        this.os.ssh_server = config;
-        return this;
-    }
-
-    rdp(enabled = true, options: { nla?: boolean; firewall?: boolean } = {}): this {
-        this.os.rdp = { enabled, ...options };
-        return this;
-    }
-
-    exec(...commands: WindowsExec[]): this {
-        this.os.exec = [...(this.os.exec ?? []), ...commands];
-        return this;
-    }
-
-    /** Reboot at the end of an apply when a change needs it. */
-    rebootWhenNeeded(on = true): this {
-        this.os.reboot = on;
-        return this;
-    }
-}
-
-/**
- * An `os` section in any form: a plain object (`family` optional), a builder,
- * or a function that configures a fresh builder.
- */
-export type OsInput<O extends Os, B extends SystemBuilder<O>> =
-    | Omit<O, "family">
-    | O
-    | B
-    | ((builder: B) => B | undefined);
-
-export type LinuxInput = OsInput<LinuxOs, LinuxSystem>;
-export type WindowsInput = OsInput<WindowsOs, WindowsSystem>;
-
-function buildOs<O extends Os, B extends SystemBuilder<O>>(input: OsInput<O, B>, fresh: () => B): O {
-    if (input instanceof SystemBuilder) return input.build() as O;
-    const builder = fresh();
-    if (typeof input === "function") return (input(builder) ?? builder).build();
-    return { ...builder.build(), ...structuredClone(input) } as O;
-}
-
-const linuxOs = (input: LinuxInput): LinuxOs => buildOs<LinuxOs, LinuxSystem>(input, () => new LinuxSystem());
-const windowsOs = (input: WindowsInput): WindowsOs =>
-    buildOs<WindowsOs, WindowsSystem>(input, () => new WindowsSystem());
 
 // ---------------------------------------------------------------------------
 // Deployments
 // ---------------------------------------------------------------------------
 
-/** Something Jade can deploy: one config, plus the client that runs it. */
+/** Something Jade can deploy. */
 export abstract class Deployment<C extends Config = Config> {
     protected spec: C;
-    #client: Jade | undefined;
 
     protected constructor(spec: C) {
-        this.spec = spec;
-    }
-
-    /** Run with this client instead of the default one. */
-    using(jade: Jade): this {
-        this.#client = jade;
-        return this;
-    }
-
-    get client(): Jade {
-        return this.#client ?? defaultJade();
-    }
-
-    get kind(): C["kind"] {
-        return this.spec.kind;
+        this.spec = structuredClone(spec);
     }
 
     /** e.g. `pve-vm/120 (web-01)`. */
@@ -291,92 +74,137 @@ export abstract class Deployment<C extends Config = Config> {
         return this.toConfig();
     }
 
-    /** The config as pretty JSON, ready for a `.jsonc` file. */
-    toString(): string {
-        return JSON.stringify(this.spec, null, 4);
-    }
-
+    /** Check the config without connecting anywhere. Throws `JadeError` with `diagnostics`. */
     validate(options: ValidateOptions = {}): Validation {
-        return this.client.validate(this.spec, options);
+        return defaultJade().validate(this.spec, options);
     }
 
+    /** The config with references expanded and defaults filled in. Contains secrets. */
     resolve(options: CallOptions = {}): C {
-        return this.client.resolve(this.spec, options) as C;
+        return defaultJade().resolve(this.spec, options) as C;
     }
 
+    /** Show what `apply` would change, without changing anything. */
     plan(options: RunOptions = {}): Promise<Report> {
-        return this.client.plan(this.spec, options);
+        return defaultJade().plan(this.spec, options);
     }
 
+    /** Make it so. */
     apply(options: RunOptions = {}): Promise<Report> {
-        return this.client.apply(this.spec, options);
+        return defaultJade().apply(this.spec, options);
     }
 
+    /** Delete it. Only reports what it would delete without `confirm: true`. */
     destroy(options: DestroyOptions = {}): Promise<Report> {
-        return this.client.destroy(this.spec, options);
+        return defaultJade().destroy(this.spec, options);
     }
 }
 
-/** An existing Linux or Windows machine. */
-export class Host extends Deployment<HostConfig> {
-    /** Starts as Linux, or Windows for WinRM; change it with `.linux()` / `.windows()`. */
-    constructor(connection: HostConnection, os?: Os) {
-        super({
-            jade: 1,
-            kind: "host",
-            connection,
-            os: os ?? (connection.type === "winrm" ? { family: "windows" } : { family: "linux" }),
-        });
+/** A deployment with an operating system to set up. Every method adds to what is already there. */
+export abstract class Machine<C extends HostConfig | PveVmConfig | PveLxcConfig> extends Deployment<C> {
+    /** Add a Linux setup, such as a baseline shared between machines. */
+    linux(setup: LinuxSetup = {}): this {
+        return this.add({ family: "linux", ...setup });
     }
 
-    linux(os: LinuxInput = {}): this {
-        this.spec.os = linuxOs(os);
-        return this;
+    hostname(name: string): this {
+        return this.add({ hostname: name });
     }
 
-    windows(os: WindowsInput = {}): this {
-        this.spec.os = windowsOs(os);
-        return this;
+    timezone(tz: string): this {
+        return this.add({ timezone: tz });
     }
 
-    connect(connection: HostConnection): this {
-        this.spec.connection = connection;
+    install(...packages: string[]): this {
+        return this.add({ install: packages });
+    }
+
+    uninstall(...packages: string[]): this {
+        return this.add({ remove: packages });
+    }
+
+    /** Upgrade every package on each apply. */
+    upgrade(on = true): this {
+        return this.add({ upgrade: on });
+    }
+
+    group(...names: string[]): this {
+        return this.add({ groups: names });
+    }
+
+    user(name: string, user: LinuxUser | WindowsUser = {}): this {
+        return this.add({ users: { [name]: user } } as LinuxSetup);
+    }
+
+    /** A file with this text, or with more options. */
+    file(path: string, content: string | Omit<File, "path">): this {
+        return this.add({ files: { [path]: content } });
+    }
+
+    directory(path: string, options: Omit<File, "path" | "type" | "content" | "source"> = {}): this {
+        return this.file(path, { type: "directory", ...options });
+    }
+
+    /** A service: started and enabled unless told otherwise. */
+    service(name: string, service?: Service): this {
+        return this.add({ services: service ? { [name]: service } : [name] });
+    }
+
+    /** Commands to run on apply, after everything else. */
+    exec(...commands: (LinuxExec | WindowsExec)[]): this {
+        return this.add({ exec: commands } as LinuxSetup);
+    }
+
+    protected add(setup: LinuxSetup | WindowsSetup): this {
+        const current: Os = this.spec.os ?? { family: "linux" };
+        this.spec.os = structuredClone(append(current, toOs(setup, current.family)));
         return this;
+    }
+}
+
+/** A machine that already exists. */
+export class Host extends Machine<HostConfig> {
+    /**
+     * `"user@host"` connects over SSH; pass `winrm(...)`, `local()` or
+     * `container(...)` for anything else.
+     */
+    constructor(target: string, options?: Omit<SshConnection, "type" | "host">);
+    constructor(connection: HostConnection);
+    constructor(target: string | HostConnection, options: Omit<SshConnection, "type" | "host"> = {}) {
+        const connection = typeof target === "string" ? ssh(target, options) : target;
+        const family = connection.type === "winrm" ? "windows" : "linux";
+        super({ jade: 1, kind: "host", connection, os: { family } });
+    }
+
+    /** Add a Windows setup. */
+    windows(setup: WindowsSetup = {}): this {
+        return this.add({ family: "windows", ...setup });
+    }
+
+    /** Run a command now and return what it printed. Throws a `JadeError` if it fails. */
+    run(command: string, options: CommandOptions = {}): Promise<string> {
+        return defaultJade().run(this.spec.connection, command, { family: this.spec.os.family, ...options });
     }
 }
 
 /** A Proxmox VE virtual machine. */
-export class PveVm extends Deployment<PveVmConfig> {
-    constructor(pve: PveAccess, vm: Vm) {
-        super({ jade: 1, kind: "pve-vm", pve, vm: structuredClone(vm) });
+export class PveVm extends Machine<PveVmConfig> {
+    constructor(pve: PveInput, vm: VmInput) {
+        super(pveVm(pve, vm));
     }
 
-    /** Change VM settings (deep merge; arrays are replaced). */
+    /** Change VM settings. Arrays are replaced. */
     set(patch: DeepPartial<Vm>): this {
         this.spec.vm = merge(this.spec.vm, patch);
         return this;
     }
 
-    linux(os: LinuxInput = {}): this {
-        this.spec.os = linuxOs(os);
-        return this;
+    /** Add a Windows setup. */
+    windows(setup: WindowsSetup = {}): this {
+        return this.add({ family: "windows", ...setup });
     }
 
-    windows(os: WindowsInput = {}): this {
-        this.spec.os = windowsOs(os);
-        return this;
-    }
-
-    /**
-     * Install the OS from the `source` ISO unattended when the VM is created
-     * (see {@link windowsInstall}).
-     */
-    install(install: VmInstall): this {
-        this.spec.vm.install = install;
-        return this;
-    }
-
-    /** How to reach the guest OS. Default: the QEMU guest agent. */
+    /** How to reach the OS inside. Default: the QEMU guest agent. */
     via(connection: VmGuestConnection): this {
         this.spec.connection = connection;
         return this;
@@ -384,85 +212,48 @@ export class PveVm extends Deployment<PveVmConfig> {
 }
 
 /** A Proxmox VE LXC container. */
-export class PveLxc extends Deployment<PveLxcConfig> {
-    constructor(pve: PveAccess, lxc: Lxc) {
-        super({ jade: 1, kind: "pve-lxc", pve, lxc: structuredClone(lxc) });
+export class PveLxc extends Machine<PveLxcConfig> {
+    constructor(pve: PveInput, lxc: LxcInput) {
+        super(pveLxc(pve, lxc));
     }
 
-    /** Change container settings (deep merge; arrays are replaced). */
+    /** Change container settings. Arrays are replaced. */
     set(patch: DeepPartial<Lxc>): this {
         this.spec.lxc = merge(this.spec.lxc, patch);
         return this;
     }
 
-    linux(os: LinuxInput = {}): this {
-        this.spec.os = linuxOs(os);
-        return this;
-    }
-
-    /** How to reach the container's OS. Default: `pct exec` (needs `pve.via: "host"`). */
+    /** How to reach the OS inside. Default: `pct exec`, when Proxmox is reached with `ssh(...)`. */
     via(connection: LxcGuestConnection): this {
         this.spec.connection = connection;
         return this;
     }
 }
 
-/** A service for {@link DockerProject.service}: `os` may be a builder. */
-export type ServiceInput = Omit<DockerService, "os"> & { os?: LinuxInput };
-
-/** A Docker project (Compose-style): services, networks and volumes. */
+/** A set of Docker containers, like a Compose file. */
 export class DockerProject extends Deployment<DockerConfig> {
-    constructor(project: string, docker?: DockerAccess) {
-        super(
-            docker
-                ? { jade: 1, kind: "docker", project, docker, services: {} }
-                : { jade: 1, kind: "docker", project, services: {} },
-        );
-    }
-
-    /** Where the Docker engine runs. Default: this machine. */
-    on(docker: DockerAccess): this {
-        this.spec.docker = docker;
-        return this;
+    /** Runs on this machine; pass `ssh(...)` for another one. */
+    constructor(project: string, docker?: DockerInput) {
+        super(dockerProject(project, {}, docker ? { docker } : {}));
     }
 
     /** Add or replace a service. */
-    service(name: string, image: string, options?: Omit<ServiceInput, "image">): this;
-    service(name: string, service: ServiceInput): this;
-    service(name: string, imageOrService: string | ServiceInput, options: Omit<ServiceInput, "image"> = {}): this {
-        const input: ServiceInput =
-            typeof imageOrService === "string" ? { image: imageOrService, ...options } : imageOrService;
-        const { os, ...rest } = input;
-        const svc: DockerService = structuredClone(rest);
-        if (os !== undefined) svc.os = linuxOs(os);
-        this.spec.services = { ...this.spec.services, [name]: svc };
+    service(name: string, service: string | ServiceInput): this {
+        const { services, volumes } = dockerProject(this.spec.project, { [name]: service });
+        this.spec.services = { ...this.spec.services, ...structuredClone(services) };
+        if (volumes) this.spec.volumes = { ...volumes, ...this.spec.volumes };
         return this;
     }
 
-    network(key: string, network: DockerNetwork = {}): this {
-        this.spec.networks = { ...this.spec.networks, [key]: network };
+    network(name: string, network: DockerNetwork = {}): this {
+        this.spec.networks = { ...this.spec.networks, [name]: network };
         return this;
     }
 
-    volume(key: string, volume: DockerVolume = {}): this {
-        this.spec.volumes = { ...this.spec.volumes, [key]: volume };
+    /** Settings for a named volume. Volumes written as `"name:/path"` need no declaration. */
+    volume(name: string, volume: DockerVolume = {}): this {
+        this.spec.volumes = { ...this.spec.volumes, [name]: volume };
         return this;
-    }
-
-    removeOrphans(on = true): this {
-        this.spec.remove_orphans = on;
-        return this;
-    }
-}
-
-/** Wrap a plain config (from a `.jsonc` file, or the functional API) as a deployment. */
-export function deployment<C extends Config>(config: C): Deployment<C> {
-    return new Wrapped(config);
-}
-
-class Wrapped<C extends Config> extends Deployment<C> {
-    constructor(config: C) {
-        super(structuredClone(config));
     }
 }
 
@@ -472,10 +263,10 @@ class Wrapped<C extends Config> extends Deployment<C> {
 
 /** Many deployments, run together. Runs never reject: check each outcome's `ok`. */
 export class Fleet {
-    readonly #members: Deployment[] = [];
+    readonly #members: Deployment[];
 
     constructor(...members: Deployment[]) {
-        this.#members.push(...members);
+        this.#members = members;
     }
 
     add(...members: Deployment[]): this {
@@ -487,44 +278,30 @@ export class Fleet {
         return this.#members;
     }
 
-    get size(): number {
-        return this.#members.length;
-    }
-
     /** Validate every member; throws the first `JadeError`. */
     validate(options: ValidateOptions = {}): Validation[] {
         return this.#members.map((m) => m.validate(options));
     }
 
     plan(options: BatchOptions = {}): Promise<Outcome<Deployment>[]> {
-        return runBatch(
-            this.#members,
-            (m) => m.toConfig(),
-            (m, _c, o) => m.plan(o),
-            options,
-        );
+        return this.#each((m, o) => m.plan(o), options);
     }
 
     apply(options: BatchOptions = {}): Promise<Outcome<Deployment>[]> {
-        return runBatch(
-            this.#members,
-            (m) => m.toConfig(),
-            (m, _c, o) => m.apply(o),
-            options,
-        );
+        return this.#each((m, o) => m.apply(o), options);
     }
 
     destroy(options: BatchOptions & { confirm?: boolean } = {}): Promise<Outcome<Deployment>[]> {
-        const { confirm, ...rest } = options;
+        const { confirm = false, ...rest } = options;
+        return this.#each((m, o) => m.destroy({ ...o, confirm }), rest);
+    }
+
+    #each(run: (m: Deployment, o: RunOptions) => Promise<Report>, options: BatchOptions) {
         return runBatch(
             this.#members,
             (m) => m.toConfig(),
-            (m, _c, o) => m.destroy(confirm === undefined ? o : { ...o, confirm }),
-            rest,
+            (m, _config, o) => run(m, o),
+            options,
         );
-    }
-
-    [Symbol.iterator](): Iterator<Deployment> {
-        return this.#members[Symbol.iterator]();
     }
 }

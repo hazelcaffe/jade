@@ -25,7 +25,7 @@ pub mod unattend;
 pub mod validate;
 
 pub use diag::{Diagnostic, Severity};
-pub use engine::{ActionRecord, Event, Mode, Report, Status, apply, destroy, plan};
+pub use engine::{ActionRecord, Event, Mode, Report, Status, apply, destroy, plan, run_command};
 pub use error::{Error, Result};
 pub use load::{LoadOptions, Loaded, load_file, load_str, load_value};
 pub use spec::Config;

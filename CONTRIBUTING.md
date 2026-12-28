@@ -3,7 +3,7 @@
 Bug reports, ideas and pull requests are all welcome.
 
 ## Setup
-You need Rust (stable) and Node 18+.
+You need Rust (stable) and Node 20.12+.
 ```sh
 cargo test          # Rust tests
 npm install

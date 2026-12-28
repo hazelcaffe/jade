@@ -22,7 +22,7 @@ use crate::transport::pct::PctExec;
 use crate::transport::qga::QgaRunner;
 use crate::transport::ssh::SshExec;
 use crate::transport::winrm::WinrmExec;
-use crate::transport::{Family, Privilege, Runner, ShellRunner, tail};
+use crate::transport::{ExecOutput, Family, Privilege, Runner, ShellRunner, tail};
 
 const GUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -218,9 +218,28 @@ fn ssh_privilege(opts: &SshOptions, family: Family) -> Privilege {
     }
 }
 
-fn host(run: &mut Run, c: &HostConfig, loaded: &Loaded) -> Result<()> {
+/// Run one command on a host and return everything it printed. Unlike `exec`
+/// steps, it runs as the login user: `sudo` must be asked for, here or in the
+/// connection. A non-zero exit is not an error.
+pub fn run_command(c: &HostConfig, command: &str, sudo: Option<bool>) -> Result<ExecOutput> {
+    let mut connection = c.connection.clone();
+    match &mut connection {
+        HostConnection::Ssh(s) => s.sudo = Some(sudo.or(s.sudo).unwrap_or(false)),
+        HostConnection::Local(l) => l.sudo = Some(sudo.or(l.sudo).unwrap_or(false)),
+        HostConnection::Winrm(_) | HostConnection::Docker(_) => {}
+    }
     let family = family_of(&c.os);
-    let mut runner: Box<dyn Runner> = match &c.connection {
+    let mut runner = connect_host(&connection, family)?;
+    match family {
+        Family::Linux => runner.run_script(command),
+        // PowerShell exits 0 even when the last program failed.
+        Family::Windows => runner
+            .run_script(&format!("$global:LASTEXITCODE = 0\n{command}\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}")),
+    }
+}
+
+fn connect_host(connection: &HostConnection, family: Family) -> Result<Box<dyn Runner>> {
+    Ok(match connection {
         HostConnection::Ssh(s) => {
             let opts = s.options();
             let raw = SshExec::connect(&s.host, &opts)?;
@@ -245,7 +264,11 @@ fn host(run: &mut Run, c: &HostConfig, loaded: &Loaded) -> Result<()> {
             }
             Box::new(ShellRunner::new(d.exec_in(&dc.container), Family::Linux, Privilege::None))
         }
-    };
+    })
+}
+
+fn host(run: &mut Run, c: &HostConfig, loaded: &Loaded) -> Result<()> {
+    let mut runner = connect_host(&c.connection, family_of(&c.os))?;
     run.info(format!("connected: {}", runner.describe()));
     apply_os(run, runner.as_mut(), &c.os, loaded)?;
     if let Os::Windows(w) = &c.os

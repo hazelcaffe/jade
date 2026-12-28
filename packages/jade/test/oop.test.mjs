@@ -6,93 +6,92 @@ import { test } from "node:test";
 
 import {
     DockerProject,
-    deployment,
     Fleet,
     Host,
     JadeError,
-    LinuxSystem,
+    linux,
     local,
     PveLxc,
     PveVm,
-    pveHost,
     ssh,
-    WindowsSystem,
     windowsInstall,
     winrm,
 } from "../dist/oop.js";
 
-test("fluent OS builders produce spec objects", () => {
-    const os = new LinuxSystem()
-        .hostname("web-01")
-        .install("nginx", "curl")
-        .user("hazel", { admin: true })
-        .file("/etc/motd", "hi\n")
-        .service("nginx")
-        .build();
-    assert.deepEqual(os, {
-        family: "linux",
-        hostname: "web-01",
-        packages: { install: ["nginx", "curl"] },
-        users: { hazel: { admin: true } },
-        files: [{ path: "/etc/motd", content: "hi\n" }],
-        services: { nginx: { enabled: true, state: "running" } },
-    });
+const here = () => new Host(local({ sudo: false }));
+const vmSettings = {
+    id: 120,
+    name: "web-01",
+    memory: "2G",
+    source: { type: "clone", template: 9000 },
+    disks: [{ storage: "local-lvm", size: "16G" }],
+};
 
-    const win = new WindowsSystem().feature("Web-Server").registry("HKLM:\\SOFTWARE\\Jade", "Role", "web").build();
-    assert.equal(win.family, "windows");
-    assert.equal(win.registry[0].value, "web");
+test("a host is an address", () => {
+    const { connection, os } = new Host("hazel@nas:2222", { password: "pw" }).toConfig();
+    assert.deepEqual(connection, { type: "ssh", host: "nas", user: "hazel", port: 2222, password: "pw" });
+    assert.deepEqual(os, { family: "linux" });
+});
+
+test("methods add to the setup", () => {
+    const base = linux({ install: ["curl"], users: { hazel: { admin: true } } });
+    const web = new Host("web")
+        .linux(base)
+        .hostname("web-01")
+        .install("nginx")
+        .user("deploy")
+        .file("/etc/motd", "hi\n")
+        .directory("/srv/www", { mode: "0755" })
+        .service("nginx")
+        .service("cron", { enabled: false })
+        .exec("echo one")
+        .exec("echo two");
+    assert.deepEqual(web.toConfig().os, {
+        family: "linux",
+        packages: { install: ["curl", "nginx"] },
+        users: { hazel: { admin: true }, deploy: {} },
+        hostname: "web-01",
+        files: [
+            { path: "/etc/motd", content: "hi\n" },
+            { path: "/srv/www", type: "directory", mode: "0755" },
+        ],
+        services: { nginx: { enabled: true, state: "running" }, cron: { enabled: false } },
+        exec: ["echo one", "echo two"],
+    });
+    assert.deepEqual(base.packages.install, ["curl"], "a shared baseline is left alone");
+    web.validate();
+});
+
+test("windows machines", () => {
+    const win = new Host(winrm("Administrator@10.0.0.9", { password: "pw" }))
+        .install("Git.Git")
+        .windows({ features: ["Web-Server"], rdp: { enabled: true } });
+    const { os } = win.toConfig();
+    assert.equal(os.family, "windows");
+    assert.deepEqual(os.packages.install, ["Git.Git"]);
+    assert.deepEqual(os.features, ["Web-Server"]);
+    win.validate();
 });
 
 test("unattended Windows installs", () => {
-    const vm = new PveVm(pveHost(ssh("192.168.0.5")), {
-        id: 140,
+    const vm = new PveVm(ssh("root@192.168.0.5"), {
+        ...vmSettings,
         name: "dc-01",
-        memory: "8G",
         source: { type: "iso", file: "local:iso/server2025.iso" },
-        disks: [{ storage: "local-lvm", size: "64G" }],
-    })
-        .install(
-            windowsInstall("Windows Server 2025 ServerStandard", "pw", "local:iso/virtio-win.iso", {
-                timezone: "UTC",
-            }),
-        )
-        .windows((os) => os.hostname("DC-01"));
-    const config = vm.toConfig();
-    assert.deepEqual(config.vm.install, {
-        type: "windows",
-        image: "Windows Server 2025 ServerStandard",
-        admin: { password: "pw" },
-        drivers: "local:iso/virtio-win.iso",
-        timezone: "UTC",
-    });
+        install: windowsInstall("Windows Server 2025 ServerStandard", "pw", "local:iso/virtio-win.iso"),
+    }).windows({ hostname: "DC-01" });
+    assert.deepEqual(vm.toConfig().vm.install.admin, { password: "pw" });
     assert.deepEqual(vm.validate().warnings, []);
-
-    vm.set({ name: "this-name-is-far-too-long" }).windows();
-    assert.throws(
-        () => vm.validate(),
-        (e) => e instanceof JadeError && e.diagnostics.some((d) => d.path === "/vm/name"),
-        "the computer name falls back to the VM name, which must fit Windows' 15 characters",
-    );
 });
 
-test("deployments validate, serialize and wrap plain configs", () => {
-    const vm = new PveVm(pveHost(ssh("192.168.0.5")), {
-        id: 120,
-        name: "web-01",
-        memory: "2G",
-        source: { type: "clone", template: 9000 },
-        disks: [{ storage: "local-lvm", size: "16G" }],
-    })
-        .set({ cores: 4 })
-        .linux((os) => os.install("nginx"));
+test("virtual machines and containers", () => {
+    const vm = new PveVm(ssh("root@pve"), vmSettings).set({ cores: 4 }).install("nginx");
     assert.equal(vm.validate().label, "pve-vm/120 (web-01)");
     assert.equal(vm.toConfig().vm.cores, 4);
-    assert.equal(JSON.parse(vm.toString()).os.packages.install[0], "nginx");
+    assert.deepEqual(vm.toConfig().os.packages.install, ["nginx"]);
+    assert.equal(new PveVm(ssh("root@pve"), vmSettings).toConfig().os, undefined, "no OS unless asked");
 
-    const win = new Host(winrm("10.0.0.9", "Administrator", "pw"));
-    assert.equal(win.toConfig().os.family, "windows", "WinRM hosts start as Windows");
-
-    const lxc = new PveLxc(pveHost(ssh("192.168.0.5")), {
+    const lxc = new PveLxc(ssh("root@pve"), {
         id: 5,
         hostname: "ct",
         template: "local:vztmpl/x.tar.zst",
@@ -103,21 +102,22 @@ test("deployments validate, serialize and wrap plain configs", () => {
         () => lxc.validate(),
         (e) => e instanceof JadeError && e.diagnostics.some((d) => d.path === "/lxc/id"),
     );
+});
 
-    const wrapped = deployment(win.toConfig());
-    assert.equal(wrapped.label, "host/10.0.0.9");
+test("run a command", async () => {
+    assert.equal(await here().run("echo hello"), "hello");
+    await assert.rejects(here().run("exit 4"), (e) => e instanceof JadeError && e.output.code === 4);
 });
 
 test("a fleet runs members and reports each outcome", async () => {
     const dir = mkdtempSync(join(tmpdir(), "jade-oop-"));
-    const one = new Host(local({ sudo: false })).linux((os) => os.file(join(dir, "one"), "1\n"));
-    const two = new Host(local({ sudo: false })).linux(new LinuxSystem().file(join(dir, "two"), "2\n"));
-    const bad = new Host(local({ sudo: false })).linux({ exec: ["exit 9"] });
-    const fleet = new Fleet(one, two).add(bad);
-    assert.equal(fleet.size, 3);
-
+    const one = here().file(join(dir, "one"), "1\n");
+    const two = here().file(join(dir, "two"), "2\n");
     const events = [];
-    const outcomes = await fleet.apply({ concurrency: 3, onEvent: (_e, target) => events.push(target) });
+    const outcomes = await new Fleet(one, two).add(here().exec("exit 9")).apply({
+        concurrency: 3,
+        onEvent: (_e, target) => events.push(target),
+    });
     assert.deepEqual(
         outcomes.map((o) => o.ok),
         [true, true, false],
@@ -128,19 +128,17 @@ test("a fleet runs members and reports each outcome", async () => {
     assert.ok(events.includes("host/local"));
 });
 
-test("docker projects build with services, networks and volumes", () => {
-    const stack = new DockerProject("blog")
+test("docker projects", () => {
+    const stack = new DockerProject("blog", ssh("root@nas"))
         .network("backend", { internal: true })
-        .volume("db")
-        .service("db", "postgres:17", {
+        .volume("db", { external: true })
+        .service("db", {
+            image: "postgres:17",
             networks: ["backend"],
-            volumes: [{ type: "volume", source: "db", target: "/var/lib/postgresql/data" }],
+            volumes: ["db:/var/lib/postgresql/data", "logs:/var/log"],
         })
-        .service("web", "nginx", {
-            depends_on: ["db"],
-            networks: ["default", "backend"],
-            os: (os) => os.file("/usr/share/nginx/html/index.html", "hi\n"),
-        });
+        .service("web", "nginx");
     assert.equal(stack.validate().label, "docker/blog");
-    assert.equal(stack.toConfig().services.web.os.family, "linux");
+    assert.deepEqual(stack.toConfig().volumes, { db: { external: true }, logs: {} });
+    assert.equal(stack.toConfig().docker.via, "host");
 });

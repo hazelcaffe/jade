@@ -4,6 +4,25 @@
 
 - SSH `password` logins now work on servers that only offer
   `keyboard-interactive`, such as UniFi OS.
+- **A simpler SDK.** Connect to a machine, then `run` a command or `apply` a
+  setup: `await run(ssh("root@nas"), "uptime")`, or `new Host("root@nas").run("uptime")`.
+  - `run` returns a command's whole output, and throws if it fails.
+  - `apply` and `plan` take a machine and a setup, with no config around them.
+  - Short forms: `"user@host:port"`, `install: ["nginx"]`, `services: ["nginx"]`,
+    `files: { path: text }`, `"8080:80"` ports and `"data:/data"` volumes. The
+    full forms still work.
+  - `log: true` prints progress, and `env()` also reads `.env` files.
+- **Breaking, SDK only** (JSON configs are unchanged):
+  - `pveVm(pve, { id, ..., os })` and `pveLxc(pve, { ... })` replace the nested form.
+  - `winrm("user@host", { password })` replaces three separate arguments.
+  - `container(name)` replaces `dockerExec(name)`. `ssh(...)` replaces
+    `pveHost(ssh(...))` and `dockerHost(ssh(...))`.
+  - `Host`, `PveVm` and `PveLxc` have the setup methods themselves, so the
+    `LinuxSystem` and `WindowsSystem` builders are gone. `DockerProject.service`
+    takes the image inside the service.
+  - Removed: `pipe`, `patch`, `partition`, `changes`, `failures`, `isValid`,
+    `service`, `deployment`, `labelOf`, `dockerLocal`, `.using()` and the `jade` option.
+  - Needs Node 20.12 or newer.
 
 ## 0.1.0
 

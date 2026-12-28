@@ -11,7 +11,7 @@ Configs are JSON (comments allowed), or TS/JS if you'd rather write code.
 ## Install
 Grab a prebuilt `jade` from the [releases page](https://github.com/hazelcaffe/jade/releases)
 (Linux x86_64 and arm64, macOS on Apple silicon, Windows x86_64), or build it
-yourself. You need Rust for that. Node 18+ is only needed for the JS/TS package.
+yourself. You need Rust for that. Node 20.12+ is only needed for the JS/TS package.
 ```sh
 git clone https://github.com/hazelcaffe/jade
 cd jade
@@ -79,28 +79,53 @@ each other by name. If you change a service, its container is replaced. If you
 remove one, its container is deleted. Named volumes are always kept.
 
 ## JS / TS
-The [`@jade-iac/sdk`](packages/jade) package runs the same engine. You can
-write configs as plain objects:
+The [`@jade-iac/sdk`](packages/jade) package runs the same engine. Connect to a
+machine, then run commands on it or say what it should look like:
 ```ts
-import { dockerProject, service, plan } from "@jade-iac/sdk/functional";
+import { apply, env, run, ssh } from "@jade-iac/sdk";
+
+const web = ssh("root@192.168.0.10", { password: env("WEB_PASSWORD") });
+
+console.log(await run(web, "uptime"));
+
+await apply(web, {
+    install: ["nginx"],
+    services: ["nginx"],
+    files: { "/var/www/html/index.html": "<h1>hi</h1>\n" },
+});
+```
+or with objects, if you prefer:
+```ts
+import { Host } from "@jade-iac/sdk";
+
+const web = new Host("root@192.168.0.10");
+console.log(await web.run("uptime"));
+await web.install("nginx").service("nginx").apply();
+```
+
+- `run` returns what the command printed, and throws if it fails. It runs as
+  the user you log in as; pass `{ sudo: true }` for root. `apply` always works
+  as root, through `sudo` if needed.
+- `plan` takes the same things as `apply` and shows what would change.
+- Pass `{ log: true }` to `plan` or `apply` to see progress.
+- `env("NAME")` reads an environment variable, or a `.env` file next to your
+  script or in the current directory.
+- Leave out the password to use your SSH agent or keys.
+
+Docker projects take Compose-style ports and volumes:
+```ts
+import { apply, dockerProject } from "@jade-iac/sdk";
 
 const blog = dockerProject("blog", {
-    db: service("postgres:17", { env: { POSTGRES_PASSWORD: "${env:DB_PASSWORD}" } }),
-    web: service("ghost:6", { depends_on: ["db"], ports: [{ container: 2368 }] }),
-});
+    db: { image: "mysql:8", env: { MYSQL_ROOT_PASSWORD: "${env:DB_PASSWORD}" }, volumes: ["db:/var/lib/mysql"] },
+    web: { image: "ghost:6", depends_on: ["db"], ports: ["8080:2368"] },
+}); // on another machine: }, { docker: ssh("root@nas") });
 
-console.log(await plan(blog));
+await apply(blog, { log: true });
 ```
-or with classes, if you prefer:
-```ts
-import { Host, ssh } from "@jade-iac/sdk/oop";
-
-const nas = new Host(ssh("192.168.0.2")).linux((os) => os.install("smartmontools").upgrade());
-await nas.apply();
-```
-
-Both are fully typed, so mistakes in a config show up in your editor. More
-examples are in [examples/ts](examples/ts) and [examples/js](examples/js).
+`pveVm` and `pveLxc` do the same for Proxmox. Anything you can write in a JSON
+config works in the SDK too, and it is all typed, so mistakes show up in your
+editor. More examples are in [examples/ts](examples/ts) and [examples/js](examples/js).
 
 To build it from this repo:
 ```sh
