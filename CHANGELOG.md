@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- SSH `password` logins now work on servers that only offer
+  `keyboard-interactive`, such as UniFi OS.
+
 ## 0.1.0
 
 The first release.
