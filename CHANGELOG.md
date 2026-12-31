@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows installs work with current Windows 11 media again. Setup stopped with
+  `0x80070103 - 0x40031` because the answer file listed the same VirtIO drivers
+  more than once.
 - `pve-lxc`: `lxc.devices` passes host devices into the container, e.g.
   `["/dev/net/tun"]` for a VPN.
 - SSH `password` logins now work on servers that only offer

@@ -55,8 +55,9 @@ pub fn valid_computer_name(n: &str) -> bool {
         && !n.chars().all(|c| c.is_ascii_digit())
 }
 
-/// virtio-win driver folders worth searching. Setup skips drivers that do
-/// not fit the Windows being installed, so listing neighbours is harmless.
+/// virtio-win driver folders worth searching. An image given by name gets
+/// exactly one: neighbours hold the same drivers, and Setup in current Windows 11
+/// media stops with 0x80070103 when it is told to load a driver twice.
 fn driver_dirs(c: &PveVmConfig, w: &WindowsInstall) -> Vec<&'static str> {
     let name = match &w.image {
         WindowsImage::Name(n) => n.to_ascii_lowercase(),
@@ -67,7 +68,11 @@ fn driver_dirs(c: &PveVmConfig, w: &WindowsInstall) -> Vec<&'static str> {
             return vec![dir];
         }
     }
+    // Windows 11 media before 24H2 still calls its images "Windows 10 ...", so the OS type decides.
+    let client = name.starts_with("windows 10 ") || name.starts_with("windows 11 ");
     match crate::pve::vm::effective_os_type(c) {
+        VmOsType::Win11 if client => vec!["w11"],
+        VmOsType::Win10 if client => vec!["w10"],
         VmOsType::Win11 => vec!["w11", "2k25", "2k22"],
         VmOsType::Win10 => vec!["w10", "2k19", "2k16"],
         VmOsType::Win8 => vec!["w8.1", "2k12R2"],
@@ -459,6 +464,21 @@ mod tests {
         assert!(xml.contains("<Name>hazel</Name>") && xml.contains("<Username>hazel</Username>"));
         assert!(xml.contains("VK7JG-NPHTM-C97JM-9MPGT-3V66T"));
         assert!(xml.contains(r"\w11\amd64"));
+    }
+
+    #[test]
+    fn named_client_image_gets_one_driver_folder() {
+        for (os_type, image, dir) in
+            [("win11", "Windows 11 Pro", "w11"), ("win11", "Windows 10 Pro", "w11"), ("win10", "Windows 10 Pro", "w10")]
+        {
+            let mut c = cfg(serde_json::json!({
+                "type": "windows", "image": image, "admin": { "password": "x" }, "drivers": "local:iso/virtio-win.iso"
+            }));
+            c.vm.os_type = Some(serde_json::from_value(serde_json::json!(os_type)).unwrap());
+            let xml = answer_xml(&c, install(&c));
+            assert!(xml.contains(&format!(r"<Path>E:\vioscsi\{dir}\amd64</Path>")));
+            assert_eq!(xml.matches(r"<Path>E:\vioscsi\").count(), 1);
+        }
     }
 
     #[test]
