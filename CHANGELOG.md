@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows installs accept a link-local IPv6 gateway such as `fe80::1`. Before,
+  the VM ended up without IPv6 and without DNS servers.
 - `ssh_server` works on a fresh Alpine, which has no SSH host keys yet.
 - Packages install on Arch when the kernel has no Landlock, as in Proxmox
   containers.

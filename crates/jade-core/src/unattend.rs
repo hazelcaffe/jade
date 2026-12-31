@@ -342,11 +342,18 @@ pub fn setup_script(c: &PveVmConfig, w: &WindowsInstall, macs: &[Option<String>]
                  \x20   Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily {family} -DestinationPrefix {} -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false\n",
                 if family == "IPv4" { "'0.0.0.0/0'" } else { "'::/0'" }
             ));
-            let gw = gw.map(|g| format!(" -DefaultGateway {}", ps_quote(g))).unwrap_or_default();
             s.push_str(&format!(
-                "    New-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily {family} -IPAddress {} -PrefixLength {prefix}{gw} | Out-Null\n",
+                "    New-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily {family} -IPAddress {} -PrefixLength {prefix} | Out-Null\n",
                 ps_quote(addr)
             ));
+            // -DefaultGateway refuses a link-local IPv6 gateway (fe80::1); a route does not
+            if let Some(gw) = gw {
+                s.push_str(&format!(
+                    "    New-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily {family} -DestinationPrefix {} -NextHop {} | Out-Null\n",
+                    if family == "IPv4" { "'0.0.0.0/0'" } else { "'::/0'" },
+                    ps_quote(gw)
+                ));
+            }
         }
         if !dns.is_empty() {
             let list: Vec<String> = dns.iter().map(|d| ps_quote(d)).collect();
@@ -488,7 +495,8 @@ mod tests {
         }));
         let s = setup_script(&c, install(&c), &[Some("bc:24:11:aa:bb:cc".into())]);
         assert!(s.contains("$_.MacAddress -eq 'BC-24-11-AA-BB-CC'"));
-        assert!(s.contains("-IPAddress '192.168.0.240' -PrefixLength 24 -DefaultGateway '192.168.0.67'"));
+        assert!(s.contains("-IPAddress '192.168.0.240' -PrefixLength 24 | Out-Null"));
+        assert!(s.contains("-DestinationPrefix '0.0.0.0/0' -NextHop '192.168.0.67'"));
         assert!(s.contains("-ServerAddresses @('1.1.1.1')"));
         assert!(s.contains("Step 'winrm'"));
         assert!(!s.contains("password"), "the script never holds the password");
