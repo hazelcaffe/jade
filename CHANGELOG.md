@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- apt waits up to 15 minutes for another package run, such as the automatic
+  updates of a fresh Ubuntu cloud image, instead of failing on its lock.
 - Windows installs accept a link-local IPv6 gateway such as `fe80::1`. Before,
   the VM ended up without IPv6 and without DNS servers.
 - `ssh_server` works on a fresh Alpine, which has no SSH host keys yet.

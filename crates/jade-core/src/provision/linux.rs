@@ -32,13 +32,15 @@ detect_pm() {{
 pm_install() {{
   pm=$(detect_pm)
   case $pm in
-    apt-get) DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" ;;
+    apt-get) DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND; apt_get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" ;;
     dnf|yum) "$pm" install -y -q "$@" ;;
     apk) apk add -q "$@" ;;
     pacman) pacman -S --noconfirm --needed "$@" ;;
     zypper) zypper -n -q install "$@" ;;
   esac
 }}
+# a fresh cloud image updates itself at boot, so wait for that to finish
+apt_get() {{ apt-get -o DPkg::Lock::Timeout=900 "$@"; }}
 init_system() {{
   if have systemctl && [ -d /run/systemd/system ]; then echo systemd
   elif have rc-service; then echo openrc
@@ -140,7 +142,7 @@ if [ ! -e "/usr/share/zoneinfo/$want" ]; then
   if [ ! -e /usr/share/zoneinfo/UTC ] && [ ! -e /usr/share/zoneinfo/Etc/UTC ]; then
     changed "install tzdata"
     if ! live; then changed "timezone -> $want"; exit 0; fi
-    {{ [ "$(detect_pm)" = apt-get ] && apt-get update -q >/dev/null 2>&1; pm_install tzdata >/dev/null; }} || die "installing tzdata failed"
+    {{ [ "$(detect_pm)" = apt-get ] && apt_get update -q >/dev/null 2>&1; pm_install tzdata >/dev/null; }} || die "installing tzdata failed"
   fi
   [ -e "/usr/share/zoneinfo/$want" ] || die "unknown time zone $want"
 fi
@@ -202,7 +204,7 @@ pacman_refresh() {{
 }}
 refresh() {{
   case $pm in
-    apt-get) apt-get update -q >/dev/null ;;
+    apt-get) apt_get update -q >/dev/null ;;
     dnf|yum) "$pm" makecache -q >/dev/null ;;
     apk) apk update -q >/dev/null ;;
     pacman) pacman_refresh ;;
@@ -230,7 +232,7 @@ if [ -n "$missing" ]; then
   if live; then
     # shellcheck disable=SC2086
     case $pm in
-      apt-get) apt-get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $missing ;;
+      apt-get) apt_get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $missing ;;
       dnf|yum) "$pm" install -y -q $missing ;;
       apk) apk add -q $missing ;;
       pacman) pacman -S --noconfirm --needed $missing ;;
@@ -242,7 +244,7 @@ if [ -n "$extra" ]; then
   changed "remove$extra"
   if live; then
     case $pm in
-      apt-get) apt-get remove -y -q $extra ;;
+      apt-get) apt_get remove -y -q $extra ;;
       dnf|yum) "$pm" remove -y -q $extra ;;
       apk) apk del -q $extra ;;
       pacman) pacman -R --noconfirm $extra ;;
@@ -256,7 +258,7 @@ if [ "$upgrade" = 1 ]; then
     changed "upgrade $n packages"
     if live; then
       case $pm in
-        apt-get) apt-get dist-upgrade -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ;;
+        apt-get) apt_get dist-upgrade -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ;;
         dnf|yum) "$pm" upgrade -y -q ;;
         apk) apk upgrade -q ;;
         pacman) pacman -Su --noconfirm ;;
