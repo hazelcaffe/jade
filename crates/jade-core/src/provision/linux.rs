@@ -235,7 +235,9 @@ if [ -n "$missing" ]; then
       apt-get) apt_get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold $missing ;;
       dnf|yum) "$pm" install -y -q $missing ;;
       apk) apk add -q $missing ;;
-      pacman) pacman -S --noconfirm --needed $missing ;;
+      # Arch does not support partial upgrades: new packages next to old
+      # libraries break, so a refreshed index means upgrading too
+      pacman) if [ "$update" = 1 ]; then pacman -Su --noconfirm --needed $missing; else pacman -S --noconfirm --needed $missing; fi ;;
       zypper) zypper -n -q install $missing ;;
     esac || die "installing$missing failed"
   fi

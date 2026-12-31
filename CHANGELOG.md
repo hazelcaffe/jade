@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Installing packages on Arch also upgrades the system, as Arch requires.
+  Partial upgrades failed or broke programs.
 - apt waits up to 15 minutes for another package run, such as the automatic
   updates of a fresh Ubuntu cloud image, instead of failing on its lock.
 - Windows installs accept a link-local IPv6 gateway such as `fe80::1`. Before,
