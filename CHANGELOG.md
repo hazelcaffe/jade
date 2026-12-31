@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A busy VM whose guest agent answers late no longer stops an apply.
 - Arch container images without a pacman keyring get one.
 - Package steps wait for cloud-init (and Arch's keyring setup) on a VM's first
   boot.

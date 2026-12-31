@@ -43,11 +43,8 @@ impl QgaRunner<'_> {
         // On the PVE host, `qm guest exec` runs the whole thing in one call;
         // polling through `pvesh` would cost a Perl start-up per poll.
         if let Some(host) = self.pve.host_shell() {
-            let mut cmd = format!("qm guest exec {} --pass-stdin 1 --timeout 0 --", self.vmid);
-            for a in argv {
-                cmd.push(' ');
-                cmd.push_str(&sh_quote(a));
-            }
+            let argv: Vec<String> = argv.iter().map(|a| sh_quote(a)).collect();
+            let cmd = EXEC_ON_HOST.replace("@ID@", &self.vmid.to_string()).replace("@ARGV@", &argv.join(" "));
             let out = host.exec_root(&cmd, Some(stdin))?;
             if !out.success() {
                 return Err(Error::Pve(format!("qm guest exec {}: {}", self.vmid, out.stderr_str().trim())));
@@ -75,6 +72,33 @@ impl QgaRunner<'_> {
         }
     }
 }
+
+/// Starts the command, then asks for its result until it is there. PVE says "not
+/// running" when a busy guest takes more than a few seconds to answer; the
+/// command inside goes on, so that is only an error when it lasts.
+const EXEC_ON_HOST: &str = r#"in=$(mktemp) && err=$(mktemp) || exit 1
+trap 'rm -f "$in" "$err"' EXIT
+cat > "$in"
+n=0
+until started=$(qm guest exec @ID@ --pass-stdin 1 --synchronous 0 -- @ARGV@ < "$in" 2>"$err"); do
+  n=$((n + 1))
+  if [ $n -ge 40 ] || ! grep -q 'agent is not running' "$err"; then cat "$err" >&2; exit 1; fi
+  sleep 3
+done
+pid=$(printf '%s' "$started" | tr -dc 0-9)
+[ -n "$pid" ] || { echo "no pid: $started" >&2; exit 1; }
+n=0; polls=0
+while :; do
+  if st=$(qm guest exec-status @ID@ "$pid" 2>"$err"); then
+    n=0
+    case $(printf '%s' "$st" | tr -d ' \n') in *'"exited":1'*|*'"exited":true'*) printf '%s' "$st"; exit 0 ;; esac
+  else
+    n=$((n + 1))
+    if [ $n -ge 60 ] || ! grep -qE 'agent is not running|timeout|timed out' "$err"; then cat "$err" >&2; exit 1; fi
+  fi
+  polls=$((polls + 1)); if [ $polls -gt 10 ]; then sleep 2; else sleep 0.2; fi
+done
+"#;
 
 /// An `exec-status` result (also what `qm guest exec` prints).
 fn exec_result(st: &Value) -> ExecOutput {
