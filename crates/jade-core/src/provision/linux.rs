@@ -186,12 +186,26 @@ installed() {{
     pacman) pacman -Qi "$1" >/dev/null 2>&1 || pacman -Qg "$1" >/dev/null 2>&1 ;;
   esac
 }}
+# pacman 7 drops root with Landlock before it downloads, and fails on kernels
+# built without it (Proxmox containers).
+pacman_refresh() {{
+  if out=$(pacman -Sy --noconfirm 2>&1); then return 0; fi
+  case $out in
+    *Landlock*) ;;
+    *) printf '%s\n' "$out" >&2; return 1 ;;
+  esac
+  opt=DisableSandboxFilesystem
+  pacman -h -S 2>/dev/null | grep -q -- --disable-sandbox-filesystem || opt=DisableSandbox
+  changed "turn on $opt in /etc/pacman.conf (this kernel has no Landlock)"
+  sed -i "0,/^\[options\]/s//[options]\n$opt/" /etc/pacman.conf
+  pacman -Sy --noconfirm >/dev/null
+}}
 refresh() {{
   case $pm in
     apt-get) apt-get update -q >/dev/null ;;
     dnf|yum) "$pm" makecache -q >/dev/null ;;
     apk) apk update -q >/dev/null ;;
-    pacman) pacman -Sy --noconfirm >/dev/null ;;
+    pacman) pacman_refresh ;;
     zypper) zypper -n -q refresh >/dev/null ;;
   esac
 }}
@@ -667,6 +681,10 @@ if [ "$(cat "$dropin" 2>/dev/null)" != "$want" ]; then
     mkdir -p /etc/ssh/sshd_config.d
     old=$(mktemp); cp "$dropin" "$old" 2>/dev/null || : > "$old"
     printf '%s\n' "$want" > "$dropin"
+    # sshd refuses every config without host keys, which some distributions
+    # (Alpine) only make when the service first starts
+    set -- /etc/ssh/ssh_host_*_key
+    [ -e "$1" ] || ssh-keygen -A >/dev/null
     if ! "$sshd" -t 2>/tmp/jade-sshd.err; then
       if [ -s "$old" ]; then cat "$old" > "$dropin"; else rm -f "$dropin"; fi
       rm -f "$old"; die "sshd rejected the config: $(cat /tmp/jade-sshd.err)"

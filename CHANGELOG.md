@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ssh_server` works on a fresh Alpine, which has no SSH host keys yet.
+- Packages install on Arch when the kernel has no Landlock, as in Proxmox
+  containers.
 - Windows installs work with current Windows 11 media again. Setup stopped with
   `0x80070103 - 0x40031` because the answer file listed the same VirtIO drivers
   more than once.
