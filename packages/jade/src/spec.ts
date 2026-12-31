@@ -1035,6 +1035,11 @@ export interface Lxc {
     rootfs: LxcRootfs;
     /** Extra mount points (`mp0`, `mp1`, ...). */
     mounts?: LxcMount[];
+    /**
+     * Host devices to pass through (`dev0`, `dev1`, ...), e.g. `/dev/net/tun`
+     * for a VPN. API access needs root@pam for this.
+     */
+    devices?: string[];
     /** Network interfaces (`net0`, `net1`, ...). */
     network?: LxcNic[];
     dns?: Dns;

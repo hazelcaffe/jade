@@ -425,6 +425,11 @@ fn lxc(c: &PveLxcConfig, d: &mut Vec<Diagnostic>) {
     if l.network.len() > 32 {
         d.push(Diagnostic::error("/lxc/network", "at most 32 network interfaces"));
     }
+    for (i, dev) in l.devices.iter().enumerate() {
+        if !dev.starts_with("/dev/") || dev.contains(',') {
+            d.push(Diagnostic::error(format!("/lxc/devices/{i}"), "use a device path like `/dev/net/tun`"));
+        }
+    }
     if let Some(f) = &l.features
         && l.unprivileged
         && !f.mount.is_empty()

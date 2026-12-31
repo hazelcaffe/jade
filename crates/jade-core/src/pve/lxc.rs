@@ -160,6 +160,9 @@ pub fn create_params(l: &Lxc, dns: Option<&Dns>) -> Params {
     for (i, m) in l.mounts.iter().enumerate() {
         p.push((format!("mp{i}"), mount_string(m, true, None)));
     }
+    for (i, d) in l.devices.iter().enumerate() {
+        p.push((format!("dev{i}"), d.clone()));
+    }
     if let Some(dns) = dns {
         if !dns.servers.is_empty() {
             p.push(("nameserver".into(), dns.servers.join(" ")));
@@ -308,6 +311,15 @@ pub fn diff(l: &Lxc, dns: Option<&Dns>, cfg: &Value) -> Update {
                     grow(&mut u, &key, &v.size, have);
                 }
             }
+        }
+    }
+    for (i, d) in l.devices.iter().enumerate() {
+        let key = format!("dev{i}");
+        let cur = s(&key);
+        // Options like `mode=0666` may have been set by hand; only the path is ours.
+        let have = cur.as_deref().and_then(|c| parse_prop_string(c, "path").get("path").cloned());
+        if have.as_deref() != Some(d.as_str()) {
+            set(&mut u, &key, d.clone(), cur);
         }
     }
     u
@@ -530,6 +542,22 @@ mod tests {
         let u = diff(&l, None, &live);
         assert!(u.is_empty(), "{:?}", u.changes);
         assert!(u.warnings.is_empty());
+    }
+
+    #[test]
+    fn devices() {
+        let l = lxc(json!({ "devices": ["/dev/net/tun"] }));
+        assert_eq!(get(&create_params(&l, None), "dev0"), Some("/dev/net/tun"));
+        let mut live = json!({
+            "hostname": "ct-01", "cores": 2, "memory": 2048, "swap": 512, "unprivileged": 1,
+            "rootfs": "local-lvm:vm-200-disk-0,size=8G",
+            "net0": "name=eth0,bridge=vmbr0,firewall=1,hwaddr=BC:24:11:00:00:01,ip=dhcp,type=veth",
+        });
+        assert_eq!(get(&diff(&l, None, &live).params, "dev0"), Some("/dev/net/tun"));
+        for same in ["/dev/net/tun", "path=/dev/net/tun,mode=0666"] {
+            live["dev0"] = json!(same);
+            assert!(diff(&l, None, &live).is_empty(), "{same}");
+        }
     }
 
     #[test]

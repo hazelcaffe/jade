@@ -619,6 +619,10 @@ pub struct Lxc {
     /// Extra mount points (`mp0`, `mp1`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mounts: Vec<LxcMount>,
+    /// Host devices to pass through (`dev0`, `dev1`, ...), e.g. `/dev/net/tun`
+    /// for a VPN. API access needs root@pam for this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
     /// Network interfaces (`net0`, `net1`, ...).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub network: Vec<LxcNic>,

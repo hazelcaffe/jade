@@ -2462,6 +2462,13 @@
             "$ref": "#/$defs/LxcMount"
           }
         },
+        "devices": {
+          "description": "Host devices to pass through (`dev0`, `dev1`, ...), e.g. `/dev/net/tun`\nfor a VPN. API access needs root@pam for this.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "network": {
           "description": "Network interfaces (`net0`, `net1`, ...).",
           "type": "array",

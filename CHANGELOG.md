@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `pve-lxc`: `lxc.devices` passes host devices into the container, e.g.
+  `["/dev/net/tun"]` for a VPN.
 - SSH `password` logins now work on servers that only offer
   `keyboard-interactive`, such as UniFi OS.
 - **A simpler SDK.** Connect to a machine, then `run` a command or `apply` a
