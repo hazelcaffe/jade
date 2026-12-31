@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Arch container images without a pacman keyring get one.
 - Package steps wait for cloud-init (and Arch's keyring setup) on a VM's first
   boot.
 - Installing packages on Arch also upgrades the system, as Arch requires.

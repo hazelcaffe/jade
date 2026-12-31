@@ -205,8 +205,13 @@ pacman_refresh() {{
 refresh() {{
   # a VM on its first boot: let cloud-init and Arch's keyring setup finish
   if have cloud-init && have timeout; then timeout 900 cloud-init status --wait >/dev/null 2>&1 || true; fi
-  if [ "$pm" = pacman ] && have systemctl; then
+  if [ "$pm" = pacman ]; then
     for _ in $(seq 150); do [ "$(systemctl is-active pacman-init 2>/dev/null)" = activating ] || break; sleep 2; done
+    # container images come without a keyring
+    if have pacman-key && [ ! -s /etc/pacman.d/gnupg/pubring.gpg ] && [ ! -s /etc/pacman.d/gnupg/pubring.kbx ]; then
+      changed "set up pacman's keyring"
+      pacman-key --init >/dev/null 2>&1 && pacman-key --populate >/dev/null 2>&1 || die "setting up pacman's keyring failed"
+    fi
   fi
   case $pm in
     apt-get) apt_get update -q >/dev/null ;;
