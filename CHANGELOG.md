@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Package steps wait for cloud-init (and Arch's keyring setup) on a VM's first
+  boot.
 - Installing packages on Arch also upgrades the system, as Arch requires.
   Partial upgrades failed or broke programs.
 - apt waits up to 15 minutes for another package run, such as the automatic

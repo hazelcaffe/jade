@@ -203,6 +203,11 @@ pacman_refresh() {{
   pacman -Sy --noconfirm >/dev/null
 }}
 refresh() {{
+  # a VM on its first boot: let cloud-init and Arch's keyring setup finish
+  if have cloud-init && have timeout; then timeout 900 cloud-init status --wait >/dev/null 2>&1 || true; fi
+  if [ "$pm" = pacman ] && have systemctl; then
+    for _ in $(seq 150); do [ "$(systemctl is-active pacman-init 2>/dev/null)" = activating ] || break; sleep 2; done
+  fi
   case $pm in
     apt-get) apt_get update -q >/dev/null ;;
     dnf|yum) "$pm" makecache -q >/dev/null ;;
